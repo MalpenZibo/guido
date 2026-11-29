@@ -26,6 +26,12 @@
 #       passing run far below it. One that comes close says the measurement and
 #       the shards have drifted apart, before mutants start reading as timeouts
 #       again rather than after.
+#
+#       Two things it cannot tell. A shard more than the whole timeout slower
+#       than the measurement has no passing run left to look at, only
+#       timeouts, and stays green: the count of timeouts is printed for that.
+#       And one slow passing run may be the mutant itself, one that turns a
+#       cache off for example, rather than the suite: its log says which.
 set -euo pipefail
 
 usage() {
@@ -71,7 +77,7 @@ margin)
   echo "The longest test run that passed took ${longest}s, against a ${timeout}s timeout; ${timeouts} mutant(s) timed out."
   if jq -en --argjson longest "$longest" --argjson timeout "$timeout" \
     '$longest > $timeout * 0.8' >/dev/null; then
-    echo "::error::a passing test run took ${longest}s, past 80% of the ${timeout}s timeout: the timeout no longer fits the suite"
+    echo "::error::a passing test run took ${longest}s, past 80% of the ${timeout}s timeout: the timeout no longer fits the suite, or that mutant slowed it down (see its log in mutants.out)"
     exit 1
   fi
   ;;

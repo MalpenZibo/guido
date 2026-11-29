@@ -56,6 +56,8 @@ outcomes() {
 # Sizing: three times the suite, and never under a minute.
 check 0 360 "three times a two-minute suite" -- size 120
 check 0 60 "a suite of a few seconds still gets a minute" -- size 5
+check 0 60 "three times a 15 s suite is under the floor, so the floor" -- size 15
+check 0 75 "past the floor, three times the suite again" -- size 25
 check 1 '::error::' "no measurement is not a reason to guess" -- size ''
 check 1 '::error::' "a measurement that is not seconds" -- size 2m
 check 1 '::error::' "a zero-second suite measured nothing" -- size 0
@@ -70,6 +72,10 @@ hung=$(scenario Timeout 360.0 '"Timeout"')
 
 fits=$(outcomes fits 1 "$caught" "$missed" "$hung")
 check 0 '130.5s' "a missed mutant well inside the timeout" -- margin "$fits" 360
+
+quicker=$(scenario MissedMutant 90.0 '"Success"')
+two=$(outcomes two 0 "$quicker" "$missed")
+check 0 '130.5s' "the longest of two passing runs is the one measured" -- margin "$two" 360
 check 0 '1 mutant(s) timed out' "a hang is reported, and is not a passing run" -- margin "$fits" 360
 
 drifted=$(outcomes drifted 0 "$caught" "$slow")
