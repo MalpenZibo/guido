@@ -49,6 +49,11 @@ jobs:
       # table is checked here, where a pull request that breaks it is red.
       - name: Check the release version reader
         run: .github/next-version.test.sh
+      # The mutation shards size their timeout with this script and check it
+      # still fits; they run only on pull requests and do not gate, so its
+      # table is checked here, where a change that breaks it is red.
+      - name: Check the mutation timeout
+        run: .github/mutants-timeout.test.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
