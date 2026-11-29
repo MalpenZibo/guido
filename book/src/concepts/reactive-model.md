@@ -28,7 +28,8 @@ count.update(|c| *c += 1);
 ### Key Properties
 
 - **Copy** - `RwSignal` implements `Copy`, so you can use it in multiple closures without cloning
-- **Background updates** - Use `.writer()` to get a `WriteSignal<T>` for background task updates
+- **Background updates** - Use `.writer()` to get a `WriteSignal<T>` for background task updates, when `T` is `Send`
+- **Holds signals** - The value stays on the main thread and need not be `Send`, so a signal can hold other signals, such as a list of rows each with its own state
 - **Automatic tracking** - Dependencies are tracked when reading inside reactive contexts
 - **Converts to Signal** - Call `.read_only()` or `.into()` to get a read-only `Signal<T>`
 
@@ -539,7 +540,7 @@ warning goes away. Release builds contain none of this.
 
 ```rust,ignore
 # // not compiled: a signature listing — these declarations have no bodies.
-pub fn create_signal<T: Clone + PartialEq + Send + 'static>(value: T) -> RwSignal<T>;
+pub fn create_signal<T: Clone + 'static>(value: T) -> RwSignal<T>;
 pub fn create_stored<T: Clone + 'static>(value: T) -> Signal<T>;
 pub fn create_derived<T: Clone + 'static>(f: impl Fn() -> T + 'static) -> Signal<T>;
 pub fn create_memo<T: Clone + PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T>;
@@ -555,7 +556,7 @@ impl<T: Clone> RwSignal<T> {
     pub fn get_untracked(&self) -> T; // Read without tracking
     pub fn set(&self, value: T);      // Set new value
     pub fn update(&self, f: impl FnOnce(&mut T)); // Update in place
-    pub fn writer(&self) -> WriteSignal<T>; // Get Send handle for background threads
+    pub fn writer(&self) -> WriteSignal<T>; // Get Send handle for background threads (T: Send)
     pub fn read_only(&self) -> Signal<T>;   // Convert to read-only Signal
 }
 ```

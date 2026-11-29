@@ -25,18 +25,18 @@ use super::signal::{RwSignal, Signal, create_signal};
 ///     if doubled.get() > 10 { Color::RED } else { Color::BLUE }
 /// });
 /// ```
-pub struct Memo<T: Clone + PartialEq + Send + 'static> {
+pub struct Memo<T> {
     signal: RwSignal<T>,
 }
 
 // Manually implement Clone and Copy to avoid unnecessary bounds on T
-impl<T: Clone + PartialEq + Send + 'static> Clone for Memo<T> {
+impl<T> Clone for Memo<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<T: Clone + PartialEq + Send + 'static> Copy for Memo<T> {}
+impl<T> Copy for Memo<T> {}
 
 /// Create an eagerly-evaluated memo that recomputes when dependencies change.
 ///
@@ -53,7 +53,7 @@ impl<T: Clone + PartialEq + Send + 'static> Copy for Memo<T> {}
 /// ```
 pub fn create_memo<T, F>(f: F) -> Memo<T>
 where
-    T: Clone + PartialEq + Send + 'static,
+    T: Clone + PartialEq + 'static,
     F: Fn() -> T + 'static,
 {
     // `f` runs once, as the effect's first run: in the effect's own scope, so
@@ -82,7 +82,7 @@ where
     Memo { signal }
 }
 
-impl<T: Clone + PartialEq + Send + 'static> Memo<T> {
+impl<T: Clone + PartialEq + 'static> Memo<T> {
     /// Get the current memo value (tracked for dependency tracking).
     pub fn get(&self) -> T {
         self.signal.get()
@@ -111,7 +111,7 @@ impl<T: Clone + PartialEq + Send + 'static> Memo<T> {
     }
 }
 
-impl<T: Clone + PartialEq + Send + 'static> IntoSignal<T, MemoMarker> for Memo<T> {
+impl<T: Clone + PartialEq + 'static> IntoSignal<T, MemoMarker> for Memo<T> {
     fn into_signal(self) -> Signal<T> {
         self.signal.read_only()
     }

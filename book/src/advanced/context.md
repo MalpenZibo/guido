@@ -340,7 +340,7 @@ pub fn with_context<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R>;
 pub fn has_context<T: 'static>() -> bool;
 
 // Create signal + declare it
-pub fn provide_signal_context<T: Clone + PartialEq + Send + 'static>(
+pub fn provide_signal_context<T: Clone + 'static>(
     value: T
 ) -> RwSignal<T>;
 ```

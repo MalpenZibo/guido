@@ -224,9 +224,7 @@ impl<T: Clone + 'static> IntoSignal<Option<T>, ConvertedSignalMarker> for RwSign
     }
 }
 
-impl<T: Clone + PartialEq + Send + 'static> IntoSignal<Option<T>, ConvertedSignalMarker>
-    for Memo<T>
-{
+impl<T: Clone + PartialEq + 'static> IntoSignal<Option<T>, ConvertedSignalMarker> for Memo<T> {
     fn into_signal(self) -> Signal<Option<T>> {
         create_derived(move || Some(self.get()))
     }
