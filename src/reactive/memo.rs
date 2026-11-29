@@ -392,6 +392,41 @@ mod tests {
         assert_eq!(*seen.borrow(), [(5, 4), (4, 3)]);
     }
 
+    /// A memo made in a paused scope — a child rebuilt inside a container
+    /// playing its exit — has its value at once, because a memo with no value
+    /// cannot exist. Past that first run it is paused like the scope's effects:
+    /// a write waits for the resume, and is computed then, once.
+    #[test]
+    fn a_memo_made_in_a_paused_scope_has_its_value_and_waits_for_the_resume() {
+        use crate::reactive::owner::{pause_owner, resume_owner, under_owner, with_owner};
+        use std::cell::Cell;
+
+        let page = create_signal(1);
+        let runs = Rc::new(Cell::new(0));
+        let (_, scope) = with_owner(|| ());
+        pause_owner(scope);
+
+        let counted = runs.clone();
+        let doubled = under_owner(scope, || {
+            create_memo(move || {
+                counted.set(counted.get() + 1);
+                page.get() * 2
+            })
+        });
+        assert_eq!((doubled.get(), runs.get()), (2, 1));
+
+        page.set(2);
+        page.set(3);
+        assert_eq!((doubled.get(), runs.get()), (2, 1), "paused, not computed");
+
+        resume_owner(scope);
+        assert_eq!(
+            (doubled.get(), runs.get()),
+            (6, 2),
+            "computed once, on resume"
+        );
+    }
+
     /// A diamond among memos: `pair` reads `len` and `clamped`, which reads
     /// `len` too. Memos run in the order they were notified, so `pair` itself
     /// may compute once with the new length and the old index — that is the

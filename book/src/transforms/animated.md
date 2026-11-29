@@ -102,7 +102,8 @@ that removes the child happens.
 While it leaves, the child is inert. A click over it reaches whatever is under
 it, the focus it held is released, and a signal it read no longer relays out or
 repaints it — its item may already be gone. An effect created while building it
-is paused with it — a memo too, which keeps the value it had at removal: a
+is paused with it — a memo too, which keeps the value it had at removal, and
+one made while the child leaves computes its first value and then waits: a
 write to what the effect read does not run it, and it is
 disposed with the child when the exit settles. So is a timer: a `set_timeout` or
 `set_interval` started while building it does not fire while it leaves, and goes

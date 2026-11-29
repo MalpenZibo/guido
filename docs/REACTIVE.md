@@ -772,7 +772,10 @@ scope below it, and an effect whose scope is paused does not run — a write to
 what it read marks it as having missed a run instead. `resume_owner`, when the
 row is reclaimed, clears the mark and runs each effect that missed a run, once.
 A memo is an effect too, so one in a paused scope holds the value it had when
-the scope was paused. A scope opened under a paused one starts paused. Disposal is unchanged: a
+the scope was paused. One *made* in a paused scope computes its first value at
+once, because a memo cannot exist without one, and is paused from then on; an
+ordinary effect made there waits for the resume to run at all (#967). A scope
+opened under a paused one starts paused. Disposal is unchanged: a
 paused scope disposed takes its effects with it, and what they missed never
 runs. This is Svelte 5's `pause_effect` and `resume_effect` (the `INERT` flag).
 
