@@ -4364,8 +4364,9 @@ fn a_popup_with_no_width_is_as_wide_as_its_content() {
 }
 
 /// Content that widens while the popup shows asks for the whole new size at
-/// once, so the positioner centres the wider popup under its anchor: the
-/// text that grows from "72%" to "100%".
+/// once — the text that grows from "72%" to "100%". The size is all the
+/// positioner is given anew; keeping the wider popup centred under its anchor
+/// is then the compositor's.
 #[test]
 fn a_popup_whose_content_widens_asks_for_its_new_width() {
     let width = create_signal(120.0f32);

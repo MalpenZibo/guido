@@ -109,6 +109,7 @@ fn main() {
         let button_ref = create_widget_ref();
         let menu_open = create_signal(false);
         let submenu_open = create_signal(false);
+        let profile_wide = create_signal(false);
         let popup_slot: Rc<RefCell<Option<PopupHandle>>> = Rc::new(RefCell::new(None));
         // The bar id is only known after add_surface returns; the click
         // handler runs later, so a slot is enough.
@@ -153,7 +154,6 @@ fn main() {
                                 let popup = spawn_popup(
                                     bar_id_for_click.borrow().unwrap(),
                                     PopupConfig::new()
-                                        .width(220)
                                         .anchor_rect(button_ref.rect().get())
                                         .anchor(PopupAnchor::Top)
                                         .gravity(PopupGravity::Top)
@@ -162,15 +162,35 @@ fn main() {
                                     {
                                         let submenu_parent = popup_slot_for_child.clone();
                                         move || {
-                                            // Auto-height popup: the content
-                                            // wraps, no fill-height here
+                                            // Sized to its content on both
+                                            // axes: "Profile" widens it while
+                                            // it shows, and it stays centred
+                                            // over the button.
                                             container()
                                                 .width(fill())
                                                 .background(Color::rgb(0.13, 0.13, 0.2))
                                                 .corners(10.0)
                                                 .padding(8.0)
                                                 .layout(Flex::column().spacing(2.0))
-                                                .child(menu_entry("Profile"))
+                                                .child(
+                                                    container()
+                                                        .padding([8.0, 12.0])
+                                                        .corners(6.0)
+                                                        .when_hovered(|s| s.lighter(0.12))
+                                                        .on_click(move || {
+                                                            profile_wide.update(|w| *w = !*w)
+                                                        })
+                                                        .child(
+                                                            text(move || {
+                                                                if profile_wide.get() {
+                                                                    "Profile: signed in as a rather long name".to_string()
+                                                                } else {
+                                                                    "Profile".to_string()
+                                                                }
+                                                            })
+                                                            .font_size(13),
+                                                        ),
+                                                )
                                                 .child(submenu_entry(submenu_parent, submenu_open))
                                                 .child(menu_entry("About"))
                                                 .child(menu_entry("Quit").on_click(quit_app))
