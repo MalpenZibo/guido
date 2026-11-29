@@ -313,8 +313,8 @@ A press goes to the innermost widget that wants it, so `on_mouse_down` on a
 container never hears a press the button inside took, and on a container
 whose children want none it takes the press from the ancestor that did. A
 tooltip that closes when its anchor is pressed needs to see the press go by
-and let it through. `on_mouse_down_capture` hears a left press on its way
-down, before anything inside the container:
+and let it through. `on_mouse_down_capture` hears a press of any button on its
+way down, before anything inside the container:
 
 ```rust
 # extern crate guido;
@@ -323,7 +323,7 @@ down, before anything inside the container:
 # let save = move || {};
 let tooltip = create_signal(true);
 container()
-    .on_mouse_down_capture(move |_x, _y| {
+    .on_mouse_down_capture(move |_x, _y, _button| {
         tooltip.set(false);
         EventResponse::Ignored
     })
@@ -339,8 +339,10 @@ it away. `Ignored` lets it go on as though nobody had heard it: the button
 inside is still clicked. `Handled` stops it there, and nothing inside hears it.
 A finger landing is a press like any other. A capture makes no container a
 target: on a layer that only lays out, drawn over a sibling, it hears the press
-and the press goes on to the sibling beneath. The arguments are
-`on_mouse_down`'s: where the press landed, in the container's own coordinates.
+and the press goes on to the sibling beneath. The arguments are where the press
+landed, in the container's own coordinates as `on_mouse_down` has them, and the
+button pressed: the tooltip closes on a right press too, while the button
+inside keeps its own `on_right_click`.
 
 ## Moving the Focus with Tab
 
@@ -701,11 +703,11 @@ impl Container {
         handler: impl Fn(Key, Modifiers) -> EventResponse + 'static
     ) -> Self;
 
-    /// A left press inside, heard before anything inside; answers whether
-    /// it took it
+    /// A press of any button inside, heard before anything inside, with the
+    /// button; answers whether it took it
     pub fn on_mouse_down_capture(
         self,
-        handler: impl Fn(f32, f32) -> EventResponse + 'static
+        handler: impl Fn(f32, f32, MouseButton) -> EventResponse + 'static
     ) -> Self;
 
     /// Make Tab stop here, and a press inside take the focus
