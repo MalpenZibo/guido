@@ -403,3 +403,159 @@ fn a_floored_natural_width_eases_to_its_new_floor() {
         assert!(eases(&frames, widen), "widen {widen}: {frames:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// A marquee (#971): a label that keeps its whole width inside a narrower box,
+// is cut to the box, and is slid along so its end can be brought into view.
+// ---------------------------------------------------------------------------
+
+const TITLE: &str = "a tile title too long for its tile";
+
+/// The title as one line on a surface with room for it.
+#[cfg(feature = "testing")]
+fn title_width() -> f32 {
+    let free = Harness::laid_out(container().child(mono(TITLE).nowrap()), 1000.0, 400.0);
+    child(&free, 0).width
+}
+
+/// A 100 px box that hides its overflow, holding the title at its natural
+/// width, slid by `shift`.
+#[cfg(feature = "testing")]
+fn marquee(shift: RwSignal<f32>, title: WidgetRef) -> Container {
+    clipping(
+        100.0,
+        container()
+            .width(natural())
+            .child(mono(TITLE).nowrap())
+            .translate(move || Translate::new(shift.get(), 0.0))
+            .widget_ref(title),
+    )
+}
+
+/// What a marquee reads to know whether to move and how far: the title's
+/// whole width, through a `WidgetRef`, not the box's. And it is cut there: the
+/// box clips its children to its own 100.
+#[cfg(feature = "testing")]
+#[test]
+fn a_natural_title_reports_its_whole_width_and_is_cut_to_its_box() {
+    let Some(mut app) = guido::testing::Headless::new_or_skip() else {
+        return;
+    };
+    let title = create_widget_ref();
+    let shift = create_signal(0.0f32);
+    let surface = app.surface(bar(), move || container().child(marquee(shift, title)));
+    app.configure(surface, 400, 50, 1.0);
+    app.step_at(std::time::Instant::now());
+    let reported = title.rect().get_untracked().width;
+    drop(app);
+
+    let whole = title_width();
+    assert!(whole > 100.0, "the title does not fit: {whole}");
+    assert_eq!(reported, whole);
+
+    let mut h = Harness::laid_out(
+        marquee(create_signal(0.0), create_widget_ref()),
+        400.0,
+        400.0,
+    );
+    let the_box = h.paint();
+    let clip = the_box.children_clip.expect("the box clips its children");
+    assert_eq!(clip.rect, Rect::new(0.0, 0.0, 100.0, 40.0));
+}
+
+/// A translate slides the title within the box without laying it out again:
+/// shifted left by what does not fit, its end stands at the box's right edge.
+#[cfg(feature = "testing")]
+#[test]
+fn a_translate_brings_a_natural_titles_end_into_view() {
+    let Some(mut app) = guido::testing::Headless::new_or_skip() else {
+        return;
+    };
+    let title = create_widget_ref();
+    let shift = create_signal(0.0f32);
+    let surface = app.surface(bar(), move || container().child(marquee(shift, title)));
+    app.configure(surface, 400, 50, 1.0);
+    let at = std::time::Instant::now();
+    app.step_at(at);
+    let whole = title.layout_rect().get_untracked().width;
+    assert!(whole > 100.0, "laid out at its whole width: {whole}");
+
+    shift.set(100.0 - whole);
+    app.step_at(at + std::time::Duration::from_millis(16));
+    let shown = title.rect().get_untracked();
+    assert_eq!((shown.x, shown.x + shown.width), (100.0 - whole, 100.0));
+    assert_eq!(
+        title.layout_rect().get_untracked().x,
+        0.0,
+        "not moved by layout"
+    );
+}
+
+/// Keeping its natural width makes the box no scroller: a wheel or a finger
+/// over it reaches the ancestor listening for one, and a press or a tap the
+/// box's own handler. Past the box's edge, where the title runs on but is cut,
+/// nothing is pressed — the title has no handler of its own, so a press that
+/// reached it would bubble up to the box's.
+#[test]
+fn a_natural_title_leaves_its_boxs_input_as_it_was() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (scrolls, presses) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (s, p) = (scrolls.clone(), presses.clone());
+    let mut h = Harness::laid_out(
+        container()
+            .on_scroll(move |_, _, _| s.set(s.get() + 1))
+            .child(
+                clipping(
+                    100.0,
+                    container().width(natural()).child(mono(TITLE).nowrap()),
+                )
+                .on_click(move || p.set(p.get() + 1)),
+            ),
+        400.0,
+        400.0,
+    );
+
+    for source in [ScrollSource::Wheel, ScrollSource::Finger] {
+        h.send(Event::scroll(50.0, 10.0, 10.0, 0.0, source));
+    }
+    assert_eq!(scrolls.get(), 2, "a wheel and a finger reach the ancestor");
+
+    h.click(150.0, 10.0);
+    assert_eq!(presses.get(), 0, "past the box's edge");
+
+    h.click(50.0, 10.0);
+    assert_eq!(presses.get(), 1, "a press inside the box");
+
+    h.send(Event::finger_down(50.0, 10.0));
+    h.send(Event::mouse_up(50.0, 10.0, MouseButton::Left));
+    assert_eq!(presses.get(), 2, "a tap inside the box");
+
+    h.send(Event::finger_down(50.0, 10.0));
+    h.send(Event::finger_move(20.0, 10.0));
+    h.send(Event::mouse_up(20.0, 10.0, MouseButton::Left));
+    assert_eq!(
+        (presses.get(), scrolls.get()),
+        (3, 2),
+        "a finger dragged across it is no scroll: it presses the box as a tap does"
+    );
+}
+
+/// What `fill()`'s docs say of it inside a natural box: there is no maximum
+/// to fill on that axis, so it sizes to its content.
+#[test]
+fn a_fill_inside_a_natural_box_sizes_to_its_content() {
+    let h = Harness::laid_out(
+        clipping(
+            100.0,
+            container()
+                .width(natural())
+                .layout(Flex::column())
+                .child(content(fill())),
+        ),
+        400.0,
+        400.0,
+    );
+    assert_eq!(at(&h, &[0, 0]).width, 160.0);
+}
