@@ -307,6 +307,41 @@ With nothing focused, a key goes to the containers listening for it as
 before, and a capture listener hears it on the way to them, before the
 listeners inside it. `on_key_up_capture` does the same for releases.
 
+## Seeing a Press Before What Is Inside
+
+A press goes to the innermost widget that wants it, so `on_mouse_down` on a
+container never hears a press the button inside took, and on a container
+whose children want none it takes the press from the ancestor that did. A
+tooltip that closes when its anchor is pressed needs to see the press go by
+and let it through. `on_mouse_down_capture` hears a left press on its way
+down, before anything inside the container:
+
+```rust
+# extern crate guido;
+# use guido::prelude::*;
+# fn main() {
+# let save = move || {};
+let tooltip = create_signal(true);
+container()
+    .on_mouse_down_capture(move |_x, _y| {
+        tooltip.set(false);
+        EventResponse::Ignored
+    })
+    .child(container().padding(8.0).on_click(save).child(text("Save")))
+    .child(move || tooltip.get().then(|| text("Saves the draft")))
+# ;
+# }
+```
+
+Capture listeners hear the press from the outermost container in, and only
+where the press lands inside the container's shape and nothing above it clips
+it away. `Ignored` lets it go on as though nobody had heard it: the button
+inside is still clicked. `Handled` stops it there, and nothing inside hears it.
+A finger landing is a press like any other. A capture makes no container a
+target: on a layer that only lays out, drawn over a sibling, it hears the press
+and the press goes on to the sibling beneath. The arguments are
+`on_mouse_down`'s: where the press landed, in the container's own coordinates.
+
 ## Moving the Focus with Tab
 
 Tab moves the keyboard focus to the next text input on the surface, and
@@ -664,6 +699,13 @@ impl Container {
     pub fn on_key_up_capture(
         self,
         handler: impl Fn(Key, Modifiers) -> EventResponse + 'static
+    ) -> Self;
+
+    /// A left press inside, heard before anything inside; answers whether
+    /// it took it
+    pub fn on_mouse_down_capture(
+        self,
+        handler: impl Fn(f32, f32) -> EventResponse + 'static
     ) -> Self;
 
     /// Make Tab stop here, and a press inside take the focus

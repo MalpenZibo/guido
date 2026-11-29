@@ -780,6 +780,13 @@ Events propagate down the widget tree. Each widget can:
 - Ignore it, and let the sibling beneath and then the parent continue
   (`EventResponse::Ignored`)
 
+A press has a capture phase too. A container that declared
+`on_mouse_down_capture` hears a left press inside its shape before its children
+are offered it — where the key captures are heard, and for the same reason: a
+press one of them takes never comes back up to the container (#973). `Ignored`
+lets it on unchanged, and `Handled` stops it there. A point withheld is inside
+nothing, so a container clipped away under the press does not hear it.
+
 Siblings are asked from the one drawn last — on top — to the one drawn first,
 and the walk stops at the first that answers anything but `Ignored` (#636). A
 container answers `Hit` where the point is inside its shape and it draws, it
