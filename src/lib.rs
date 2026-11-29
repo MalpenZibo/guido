@@ -652,18 +652,17 @@ fn process_surface_commands<P: Platform>(
             } => {
                 log::info!("Creating popup {:?} anchored to {:?}", id, parent);
 
-                // Build the widget tree FIRST: auto-height popups size to
-                // their content, so the content must exist to be measured
+                // Build the widget tree FIRST: a popup sizes to its content
+                // on a content axis, so the content must exist to be measured
                 // before the xdg_positioner is created.
                 let surface_config = SurfaceConfig::new()
-                    .width(config.width)
-                    .height(config.height.unwrap_or(1))
+                    .width(config.width.initial())
+                    .height(config.height.initial())
                     .background_color(config.background_color);
                 let managed = ManagedSurface::build(id, surface_config, widget_fn, tree);
 
-                let height = config.height.unwrap_or_else(|| {
-                    measure_popup_height(tree, managed.widget_id, config.width, parent)
-                });
+                let (pin_w, pin_h) = config.pins();
+                let size = measure_natural_size(tree, managed.widget_id, pin_w, pin_h, parent);
 
                 // A new grab must nest under the current grab holder:
                 // xdg-shell forbids a grabbing popup whose parent chain
@@ -678,7 +677,7 @@ fn process_surface_commands<P: Platform>(
                     }
                 }
 
-                if wayland_state.create_popup(id, parent, &config, (config.width, height)) {
+                if wayland_state.create_popup(id, parent, &config, size) {
                     surface_manager.add(managed);
                 } else {
                     // Creation failed (no xdg_wm_base, parent gone): taken
@@ -692,13 +691,6 @@ fn process_surface_commands<P: Platform>(
         }
     }
     !(closed_surface && quit_on_last_surface && surface_manager.is_empty())
-}
-
-/// Measure a popup's natural content height at the given width, under the
-/// cap: a popup's `fill()` height resolves to it.
-fn measure_popup_height(tree: &mut Tree, root: WidgetId, width: u32, parent: SurfaceId) -> u32 {
-    let (_, cap_h) = output_cap(parent);
-    measure_within(tree, root, (Some(width), None), (f32::INFINITY, cap_h)).1
 }
 
 /// Measure a content-sized surface's natural size. `fixed_w`/`fixed_h` pin an
@@ -1061,14 +1053,15 @@ pub(crate) trait Surface {
         1.0
     }
 
-    /// The width an auto-width popup should be measured against.
-    fn popup_auto_width(&self) -> Option<u32> {
+    /// For a popup sized to its content on at least one axis: what its
+    /// measure pins, `None` on a content axis. `None` for any other surface.
+    fn popup_content_pins(&self) -> Option<(Option<u32>, Option<u32>)> {
         None
     }
 
-    /// Tell the compositor an auto-height popup's content changed height.
-    fn reposition_popup_if_changed(&mut self, new_height: u32) {
-        let _ = new_height;
+    /// Tell the compositor a content-sized popup's content changed size.
+    fn reposition_popup_if_changed(&mut self, size: (u32, u32)) {
+        let _ = size;
     }
 
     /// Ask for a size, whose answer arrives as a configure. One that changes
@@ -1586,12 +1579,12 @@ impl Surface for WaylandSurface<'_> {
             .map_or(1.0, |surface| surface.scale_factor)
     }
 
-    fn popup_auto_width(&self) -> Option<u32> {
-        self.state.popup_auto_width(self.id)
+    fn popup_content_pins(&self) -> Option<(Option<u32>, Option<u32>)> {
+        self.state.popup_content_pins(self.id)
     }
 
-    fn reposition_popup_if_changed(&mut self, new_height: u32) {
-        self.state.reposition_popup_if_changed(self.id, new_height)
+    fn reposition_popup_if_changed(&mut self, size: (u32, u32)) {
+        self.state.reposition_popup_if_changed(self.id, size)
     }
 
     fn set_size(&mut self, width: u32, height: u32) {
@@ -1902,24 +1895,20 @@ fn layout_pass<P: Platform>(
     tree.layout_widget(surface.widget_id, constraints);
     tree.lay_out_from_boundaries(std::mem::take(layout_roots));
 
-    // Auto-height popups follow their content: when this surface had
-    // layout activity, re-measure the natural height and ask the
-    // compositor to reposition if it changed (submenus expanding, lists
-    // growing). The measure pass runs under different constraints, so
-    // the real layout is restored right after.
+    // A popup sized to its content follows it: when this surface had layout
+    // activity, re-measure the natural size and ask the compositor to
+    // reposition if it changed (submenus expanding, a label growing). The
+    // measure pass runs under different constraints, so the real layout is
+    // restored right after.
     if has_pending_layouts
-        && let Some(popup_width) = wayland_state.surface(id).and_then(|s| s.popup_auto_width())
+        && let Some(pins) = wayland_state
+            .surface(id)
+            .and_then(|s| s.popup_content_pins())
     {
         // A shrink waits for the content to settle, as a content-sized layer
         // surface's does.
-        let measured = measure_popup_height(tree, surface.widget_id, popup_width, id);
-        let (_, natural) = hold_content_size(
-            surface,
-            tree,
-            (popup_width, measured),
-            (Some(popup_width), None),
-            frame,
-        );
+        let measured = measure_natural_size(tree, surface.widget_id, pins.0, pins.1, id);
+        let natural = hold_content_size(surface, tree, measured, pins, frame);
         tree.layout_widget(surface.widget_id, constraints);
         with_surface(wayland_state, id, |s| {
             s.reposition_popup_if_changed(natural)

@@ -106,8 +106,8 @@ impl WaylandState {
 
     /// Create an xdg popup anchored to `parent` with a specific SurfaceId.
     ///
-    /// `size` is the resolved popup size (config height, or the measured
-    /// content height for auto-height popups). The actual size/position
+    /// `size` is the resolved popup size: the config's on a pinned axis, the
+    /// measured content's on a content axis. The actual size/position
     /// arrive with the popup configure (the compositor may flip/slide it to
     /// stay on screen). Returns false when xdg_wm_base is missing or the
     /// parent can't host popups.
@@ -246,26 +246,28 @@ impl WaylandState {
         )
     }
 
-    /// For auto-height popups: the width to measure content at.
-    /// Returns `None` for non-popup surfaces or fixed-height popups.
-    pub(crate) fn popup_auto_width(&self, id: SurfaceId) -> Option<u32> {
+    /// For a popup sized to its content on at least one axis: what its
+    /// measure pins. `None` for any other surface, or a popup fixed on both.
+    pub(crate) fn popup_content_pins(&self, id: SurfaceId) -> Option<(Option<u32>, Option<u32>)> {
         match &self.surfaces.get(&id)?.role {
-            SurfaceRole::Popup { config, .. } if config.height.is_none() => Some(config.width),
+            SurfaceRole::Popup { config, .. } => config.content_pins(),
             _ => None,
         }
     }
 
-    /// Reposition an auto-height popup when its content height changed.
-    /// The compositor answers with a new configure carrying the final size.
-    pub(crate) fn reposition_popup_if_changed(&mut self, id: SurfaceId, new_height: u32) {
+    /// Reposition a content-sized popup when its content's size changed, with
+    /// the whole size, so the positioner places the new box against the
+    /// anchor. The compositor answers with a new configure carrying the final
+    /// size.
+    pub(crate) fn reposition_popup_if_changed(&mut self, id: SurfaceId, size: (u32, u32)) {
         let Some(ref wm_base) = self.popups.wm_base else {
             return;
         };
         let Some(surface_state) = self.surfaces.get_mut(&id) else {
             return;
         };
-        if surface_state.height == new_height
-            || surface_state.pending_popup_height == Some(new_height)
+        if (surface_state.width, surface_state.height) == size
+            || surface_state.pending_popup_size == Some(size)
         {
             return;
         }
@@ -276,15 +278,13 @@ impl WaylandState {
         if popup.xdg_popup().version() < 3 {
             return;
         }
-        let Some(positioner) =
-            Self::build_popup_positioner(wm_base, config, (config.width, new_height))
-        else {
+        let Some(positioner) = Self::build_popup_positioner(wm_base, config, size) else {
             return;
         };
         self.popups.reposition_token = self.popups.reposition_token.wrapping_add(1);
         popup.reposition(&positioner, self.popups.reposition_token);
-        surface_state.pending_popup_height = Some(new_height);
-        log::debug!("Popup {:?} repositioning to height {}", id, new_height);
+        surface_state.pending_popup_size = Some(size);
+        log::debug!("Popup {:?} repositioning to {:?}", id, size);
     }
 }
 
@@ -348,7 +348,7 @@ impl PopupHandler for WaylandState {
             if config.height > 0 {
                 surface_state.height = config.height as u32;
             }
-            surface_state.pending_popup_height = None;
+            surface_state.pending_popup_size = None;
             surface_state.configured = true;
             crate::jobs::wake_loop();
         }

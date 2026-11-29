@@ -56,15 +56,15 @@ struct RecordedSurface {
     /// `conflicting_grab_popups` cannot be answered without it, and a recorder
     /// that throws it away leaves that path with no sensor at all.
     grab: bool,
-    /// The width an auto-height popup is measured at, or `None` for a surface
-    /// whose height is its own.
-    auto_width: Option<u32>,
-    /// Every height an auto-height popup asked to be repositioned to, oldest
+    /// What a popup sized to its content on some axis pins when it is
+    /// measured, or `None` for a surface whose size is its own.
+    content_pins: Option<(Option<u32>, Option<u32>)>,
+    /// Every size a content-sized popup asked to be repositioned to, oldest
     /// first.
-    popup_heights_asked: Vec<u32>,
-    /// The height asked for and not yet configured, which is not asked again,
+    popup_sizes_asked: Vec<(u32, u32)>,
+    /// The size asked for and not yet configured, which is not asked again,
     /// as the Wayland platform keeps it.
-    pending_popup_height: Option<u32>,
+    pending_popup_size: Option<(u32, u32)>,
     width: u32,
     height: u32,
     scale: f32,
@@ -298,18 +298,18 @@ impl Surface for &mut RecordedSurface {
         self.exclusive_edges.push(reservation.edge);
     }
 
-    fn popup_auto_width(&self) -> Option<u32> {
-        self.auto_width
+    fn popup_content_pins(&self) -> Option<(Option<u32>, Option<u32>)> {
+        self.content_pins
     }
 
     /// As `WaylandState::reposition_popup_if_changed` answers it: nothing for
-    /// the height it has, or the one it is already waiting on.
-    fn reposition_popup_if_changed(&mut self, new_height: u32) {
-        if self.height == new_height || self.pending_popup_height == Some(new_height) {
+    /// the size it has, or the one it is already waiting on.
+    fn reposition_popup_if_changed(&mut self, size: (u32, u32)) {
+        if (self.width, self.height) == size || self.pending_popup_size == Some(size) {
             return;
         }
-        self.popup_heights_asked.push(new_height);
-        self.pending_popup_height = Some(new_height);
+        self.popup_sizes_asked.push(size);
+        self.pending_popup_size = Some(size);
     }
 
     /// A compositor with `wp_viewporter`: without one the loop's declaration
@@ -420,7 +420,7 @@ impl Platform for Recorder {
             RecordedSurface {
                 parent: Some(parent),
                 grab: config.grab,
-                auto_width: config.height.is_none().then_some(config.width),
+                content_pins: config.content_pins(),
                 width: size.0,
                 height: size.1,
                 scale: 1.0,
@@ -721,7 +721,7 @@ impl Headless {
         surface.width = width;
         surface.height = height;
         surface.configured = true;
-        surface.pending_popup_height = None;
+        surface.pending_popup_size = None;
     }
 
     /// Stop sending one surface its frame callbacks, as a compositor does for
@@ -929,10 +929,10 @@ impl Headless {
         &self.host.get(id).blur_regions
     }
 
-    /// Every height an auto-height popup asked to be repositioned to, oldest
+    /// Every size a content-sized popup asked to be repositioned to, oldest
     /// first.
-    pub fn popup_heights_asked(&self, id: SurfaceId) -> &[u32] {
-        &self.host.get(id).popup_heights_asked
+    pub fn popup_sizes_asked(&self, id: SurfaceId) -> &[(u32, u32)] {
+        &self.host.get(id).popup_sizes_asked
     }
 
     /// The sizes a surface has asked for, oldest first.

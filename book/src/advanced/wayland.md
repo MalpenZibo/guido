@@ -902,7 +902,8 @@ fullscreen overlay:
 # let button_ref = create_widget_ref();
 let popup = spawn_popup(
     bar_id,
-    PopupConfig::new(250)                      // width; height sizes to content
+    PopupConfig::new()                         // sizes to its content
+        .width(250)                            // ...or pin an axis
         .anchor_rect(button_ref.rect().get())  // parent surface coords
         .anchor(PopupAnchor::Bottom)           // attach point on the rect
         .gravity(PopupGravity::Bottom)         // growth direction
@@ -913,6 +914,13 @@ let popup = spawn_popup(
 # }
 ```
 
+A popup sizes to its content on both axes unless `.width(n)` or
+`.height(n)` pins one: measured before it is created, as a
+surface sized with `content()` is, and repositioned
+when its content grows or, once settled, shrinks. A maximum belongs to
+the content — `container().width(natural().at_most(300))` keeps a
+tooltip's text to 300 px and wraps it there.
+
 Dismissal is reactive — reset your open/closed state when the
 compositor closes the popup:
 
@@ -921,7 +929,7 @@ compositor closes the popup:
 # use guido::prelude::*;
 # fn main() {
 # let menu_open = create_signal(false);
-# let popup = spawn_popup(SurfaceId::next(), PopupConfig::new(250), container);
+# let popup = spawn_popup(SurfaceId::next(), PopupConfig::new(), container);
 create_effect(move || {
     if popup.dismissed() {
         menu_open.set(false);

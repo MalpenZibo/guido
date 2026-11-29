@@ -53,7 +53,7 @@ pub enum SurfaceRole {
     Lock(SessionLockSurface),
     /// An xdg popup anchored to another surface. Kept alive here —
     /// dropping it destroys the xdg objects. The config is retained to
-    /// rebuild positioners for repositioning (auto-height growth).
+    /// rebuild positioners for repositioning (content growth).
     Popup {
         popup: Popup,
         config: crate::surface::PopupConfig,
@@ -112,9 +112,9 @@ pub struct WaylandSurfaceState {
     /// it does not. See
     /// [`take_blur_resync`](WaylandState::take_blur_resync).
     pub(super) blur_resync_owed: bool,
-    /// Height sent in an in-flight popup reposition (cleared by the popup
+    /// Size sent in an in-flight popup reposition (cleared by the popup
     /// configure), so repeated content measurements don't re-send it.
-    pub(super) pending_popup_height: Option<u32>,
+    pub(super) pending_popup_size: Option<(u32, u32)>,
     /// Fractional scale and viewport, where the compositor offers both — see
     /// [`super::scaling`]. `None` is a compositor that does not, and the
     /// integer `set_buffer_scale` path.
@@ -170,7 +170,7 @@ impl WaylandSurfaceState {
             bg_effect_surface: None,
             blur_region: None,
             blur_resync_owed: false,
-            pending_popup_height: None,
+            pending_popup_size: None,
             scaling,
             content: None,
         }
