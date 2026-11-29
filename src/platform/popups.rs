@@ -249,7 +249,8 @@ impl WaylandState {
     /// For a popup sized to its content on at least one axis: what its
     /// measure pins. `None` for any other surface, or a popup fixed on both.
     pub(crate) fn popup_content_pins(&self, id: SurfaceId) -> Option<(Option<u32>, Option<u32>)> {
-        match &self.surfaces.get(&id)?.role {
+        let surface = self.surfaces.get(&id)?;
+        match &surface.role {
             SurfaceRole::Popup { config, .. } => config.content_pins(),
             _ => None,
         }
