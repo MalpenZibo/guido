@@ -659,7 +659,7 @@ fn every_surface_tree_holds_the_handle_of_its_own_surface() {
     app.step();
     let popup = spawn_popup(
         first,
-        PopupConfig::new(80).height(40),
+        PopupConfig::new().width(80).height(40),
         self_resizing_panel(seen.clone()),
     );
     app.step();
@@ -1042,7 +1042,7 @@ fn a_popup_s_dynamic_child_reads_what_the_popup_declared() {
 
     let seen = Rc::new(RefCell::new(Vec::new()));
     let log = seen.clone();
-    let popup = spawn_popup(parent, PopupConfig::new(80).height(40), move || {
+    let popup = spawn_popup(parent, PopupConfig::new().width(80).height(40), move || {
         provide_context(Marker(9));
         container().child(move || {
             log.borrow_mut().push((
@@ -1303,15 +1303,23 @@ fn a_popup_whose_menu_asked_to_close_takes_no_more_of_its_queued_clicks() {
     app.configure(parent, 200, 24, 1.0);
     app.step();
 
-    let menu = spawn_popup(parent, PopupConfig::new(80).height(40), measuring_24);
+    let menu = spawn_popup(
+        parent,
+        PopupConfig::new().width(80).height(40),
+        measuring_24,
+    );
     app.step();
     let picks = create_signal(0u32);
-    let submenu = spawn_popup(menu.id(), PopupConfig::new(60).height(30), move || {
-        container().width(60.0).height(30.0).on_click(move || {
-            picks.update(|n| *n += 1);
-            menu.close();
-        })
-    });
+    let submenu = spawn_popup(
+        menu.id(),
+        PopupConfig::new().width(60).height(30),
+        move || {
+            container().width(60.0).height(30.0).on_click(move || {
+                picks.update(|n| *n += 1);
+                menu.close();
+            })
+        },
+    );
     app.step();
     app.configure(submenu.id(), 60, 30, 1.0);
     app.step();
@@ -1479,9 +1487,17 @@ fn a_popup_is_destroyed_before_the_surface_it_hangs_from() {
     app.configure(parent, 200, 24, 1.0);
     app.step();
 
-    let popup = spawn_popup(parent, PopupConfig::new(80).height(40), measuring_24);
+    let popup = spawn_popup(
+        parent,
+        PopupConfig::new().width(80).height(40),
+        measuring_24,
+    );
     app.step();
-    let nested = spawn_popup(popup.id(), PopupConfig::new(60).height(30), measuring_24);
+    let nested = spawn_popup(
+        popup.id(),
+        PopupConfig::new().width(60).height(30),
+        measuring_24,
+    );
     app.step();
 
     assert_eq!(app.surfaces_created(), [parent, popup.id(), nested.id()]);
@@ -1518,12 +1534,24 @@ fn a_branching_popup_tree_comes_down_newest_first() {
     app.configure(parent, 200, 24, 1.0);
     app.step();
 
-    let first = spawn_popup(parent, PopupConfig::new(80).height(40), measuring_24);
+    let first = spawn_popup(
+        parent,
+        PopupConfig::new().width(80).height(40),
+        measuring_24,
+    );
     app.step();
-    let nested = spawn_popup(first.id(), PopupConfig::new(60).height(30), measuring_24);
+    let nested = spawn_popup(
+        first.id(),
+        PopupConfig::new().width(60).height(30),
+        measuring_24,
+    );
     app.step();
     // A sibling of `first`, raised after the whole of `first`'s own chain.
-    let last = spawn_popup(parent, PopupConfig::new(80).height(40), measuring_24);
+    let last = spawn_popup(
+        parent,
+        PopupConfig::new().width(80).height(40),
+        measuring_24,
+    );
     app.step();
 
     assert_eq!(
@@ -1593,21 +1621,21 @@ fn a_refused_popup_is_taken_down(config: PopupConfig) {
     );
 }
 
-/// A popup the platform refuses is taken down as a closed one is (#856). An
-/// auto-height popup was measured, so its dynamic child had run and subscribed
+/// A popup the platform refuses is taken down as a closed one is (#856). A
+/// popup sized to its content was measured, so its dynamic child had run and subscribed
 /// to `poke`; dropping the surface without unregistering the widgets left it
 /// subscribed, and the next write reran it against a signal its owner had
 /// already disposed.
 #[test]
 fn a_refused_popup_measured_for_its_height_runs_nothing_again() {
-    a_refused_popup_is_taken_down(PopupConfig::new(80));
+    a_refused_popup_is_taken_down(PopupConfig::new().width(80));
 }
 
 /// The same with a fixed height: nothing was measured, so nothing ran, but the
 /// widgets stayed in the tree all the same.
 #[test]
 fn a_refused_popup_of_a_fixed_height_leaves_the_tree() {
-    a_refused_popup_is_taken_down(PopupConfig::new(80).height(40));
+    a_refused_popup_is_taken_down(PopupConfig::new().width(80).height(40));
 }
 
 /// A new grab closes the grab chain it cannot nest under, deepest first.
@@ -1629,11 +1657,15 @@ fn a_new_grab_tears_down_the_chain_it_cannot_nest_under() {
     app.configure(bar, 200, 24, 1.0);
     app.step();
 
-    let menu = spawn_popup(bar, PopupConfig::new(80).height(40).grab(), measuring_24);
+    let menu = spawn_popup(
+        bar,
+        PopupConfig::new().width(80).height(40).grab(),
+        measuring_24,
+    );
     app.step();
     let submenu = spawn_popup(
         menu.id(),
-        PopupConfig::new(60).height(30).grab(),
+        PopupConfig::new().width(60).height(30).grab(),
         measuring_24,
     );
     app.step();
@@ -1641,7 +1673,11 @@ fn a_new_grab_tears_down_the_chain_it_cannot_nest_under() {
 
     // A second menu on the bar itself: it cannot nest under the chain above, so
     // that chain has to go before this one opens.
-    let other = spawn_popup(bar, PopupConfig::new(80).height(40).grab(), measuring_24);
+    let other = spawn_popup(
+        bar,
+        PopupConfig::new().width(80).height(40).grab(),
+        measuring_24,
+    );
     app.step();
 
     assert_eq!(
@@ -1719,12 +1755,16 @@ fn a_field_has_the_focus_back_when_a_grabbing_popup_closes() {
     assert!(field.is_focused(), "a click into the field takes the focus");
 
     let suggestion = create_widget_ref();
-    let popup = spawn_popup(bar, PopupConfig::new(80).height(40).grab(), move || {
-        container()
-            .width(fill())
-            .height(fill())
-            .child(text_input(create_signal(String::new())).widget_ref(suggestion))
-    });
+    let popup = spawn_popup(
+        bar,
+        PopupConfig::new().width(80).height(40).grab(),
+        move || {
+            container()
+                .width(fill())
+                .height(fill())
+                .child(text_input(create_signal(String::new())).widget_ref(suggestion))
+        },
+    );
     app.step();
     app.configure(popup.id(), 80, 40, 1.0);
     app.step();
@@ -1780,13 +1820,17 @@ fn an_autofocus_popup_over_a_focused_field(
 
     let suggestion = create_widget_ref();
     let typed = create_signal(String::new());
-    let popup = spawn_popup(bar, PopupConfig::new(80).height(40).grab(), move || {
-        container().width(fill()).height(fill()).children(move || {
-            shown
-                .get()
-                .then(|| text_input(typed).widget_ref(suggestion).autofocus())
-        })
-    });
+    let popup = spawn_popup(
+        bar,
+        PopupConfig::new().width(80).height(40).grab(),
+        move || {
+            container().width(fill()).height(fill()).children(move || {
+                shown
+                    .get()
+                    .then(|| text_input(typed).widget_ref(suggestion).autofocus())
+            })
+        },
+    );
     app.step();
     AutofocusPopup {
         bar,
@@ -3874,16 +3918,17 @@ fn a_shrinking_child_keeps_the_surface_until_it_has_settled() {
 /// Steps a surface through a 100 ms shrink that started at `t0`: nothing new
 /// is reserved while it plays, and 24 once, when it is over.
 fn holds_then_shrinks_to_24(app: &mut Headless, bar: SurfaceId, t0: Instant) {
-    holds_then_asks_once_for_24(app, bar, t0, Headless::exclusive_zones_asked);
+    holds_then_asks_once_for(app, bar, t0, Headless::exclusive_zones_asked, 24);
 }
 
 /// The same, for whatever `asked` reads off the surface: nothing new while
-/// the shrink plays, and 24 once, when it is over.
-fn holds_then_asks_once_for_24<T: PartialEq + std::fmt::Debug + From<u8>>(
+/// the shrink plays, and `settled` once, when it is over.
+fn holds_then_asks_once_for<T: PartialEq + std::fmt::Debug>(
     app: &mut Headless,
     id: SurfaceId,
     t0: Instant,
     asked: fn(&Headless, SurfaceId) -> &[T],
+    settled: T,
 ) {
     let before = asked(app, id).len();
     for ms in [0, 20, 40, 60, 80] {
@@ -3899,7 +3944,7 @@ fn holds_then_asks_once_for_24<T: PartialEq + std::fmt::Debug + From<u8>>(
     }
     assert_eq!(
         asked(app, id)[before..],
-        [T::from(24)],
+        [settled],
         "settled, it asks once for where the content went"
     );
 }
@@ -4243,16 +4288,16 @@ fn a_pinned_size_and_its_release_commit_with_a_buffer_of_them() {
     assert_eq!(app.physical_size(bar), (200, 24), "and back at its content");
 }
 
-/// An auto-height popup whose content eases from 80 to 24 over 100 ms, opened
-/// on a bar. Returns the app, the popup, the signal that opens it, and the
-/// instant the close starts at.
+/// A popup 80 wide whose content's height eases from 80 to 24 over 100 ms,
+/// opened on a bar. Returns the app, the popup, the signal that opens it, and
+/// the instant the close starts at.
 fn popup_closing_from_80() -> Option<(Headless, SurfaceId, RwSignal<bool>, Instant)> {
     let mut app = Headless::new_or_skip()?;
     let bar = app.surface(content_bar(), measuring_24);
     app.configure(bar, 200, 24, 1.0);
     app.step();
     let tall = create_signal(true);
-    let popup = spawn_popup(bar, PopupConfig::new(80), eases_80_to_24(tall));
+    let popup = spawn_popup(bar, PopupConfig::new().width(80), eases_80_to_24(tall));
     let t0 = Instant::now();
     app.step_at(t0);
     app.step_at(t0);
@@ -4260,7 +4305,7 @@ fn popup_closing_from_80() -> Option<(Headless, SurfaceId, RwSignal<bool>, Insta
     Some((app, popup.id(), tall, t0))
 }
 
-/// An auto-height popup whose content animates smaller keeps its height while
+/// A popup sized to its content that animates smaller keeps its height while
 /// the content is on its way down, and asks once for where it went: the hold
 /// a content-sized layer surface has (#893), on the popup's own measure (#894).
 #[test]
@@ -4268,7 +4313,7 @@ fn a_shrinking_popup_keeps_its_height_until_it_has_settled() {
     let Some((mut app, popup, _, t0)) = popup_closing_from_80() else {
         return;
     };
-    holds_then_asks_once_for_24(&mut app, popup, t0, Headless::popup_heights_asked);
+    holds_then_asks_once_for(&mut app, popup, t0, Headless::popup_sizes_asked, (80, 24));
 }
 
 /// A popup's close reopened half way asks for nothing.
@@ -4277,7 +4322,7 @@ fn a_popup_close_reopened_half_way_never_repositions_it() {
     let Some((mut app, popup, tall, t0)) = popup_closing_from_80() else {
         return;
     };
-    let before = app.popup_heights_asked(popup).len();
+    let before = app.popup_sizes_asked(popup).len();
 
     for ms in [0, 20, 40] {
         app.step_at(t0 + Duration::from_millis(ms));
@@ -4286,7 +4331,107 @@ fn a_popup_close_reopened_half_way_never_repositions_it() {
     for ms in [40, 60, 80, 100, 120, 160, 200] {
         app.step_at(t0 + Duration::from_millis(ms));
     }
-    assert_eq!(app.popup_heights_asked(popup)[before..], []);
+    assert_eq!(app.popup_sizes_asked(popup)[before..], []);
+}
+
+/// A bar with a popup on it whose content is `content`, sized to it on both
+/// axes. Returns the app and the popup, opened and drawn.
+fn content_popup(content: impl Fn() -> Container + 'static) -> Option<(Headless, SurfaceId)> {
+    let mut app = Headless::new_or_skip()?;
+    let bar = app.surface(content_bar(), measuring_24);
+    app.configure(bar, 400, 24, 1.0);
+    app.step();
+    let popup = spawn_popup(
+        bar,
+        PopupConfig::new()
+            .anchor_rect(Rect::new(180.0, 0.0, 40.0, 24.0))
+            .anchor(PopupAnchor::Bottom)
+            .gravity(PopupGravity::Bottom),
+        content,
+    );
+    app.step();
+    Some((app, popup.id()))
+}
+
+/// A popup given no width is created as wide as its content, as it is
+/// already as tall (#975): a tooltip's one line, without measuring it first.
+#[test]
+fn a_popup_with_no_width_is_as_wide_as_its_content() {
+    let Some((app, popup)) = content_popup(|| container().width(120.0).height(30.0)) else {
+        return;
+    };
+    assert_eq!(app.physical_size(popup), (120, 30));
+}
+
+/// Content that widens while the popup shows asks for the whole new size at
+/// once, so the positioner centres the wider popup under its anchor: the
+/// text that grows from "72%" to "100%".
+#[test]
+fn a_popup_whose_content_widens_asks_for_its_new_width() {
+    let width = create_signal(120.0f32);
+    let Some((mut app, popup)) =
+        content_popup(move || container().width(move || width.get()).height(30.0))
+    else {
+        return;
+    };
+    width.set(200.0);
+    app.step();
+    assert_eq!(app.popup_sizes_asked(popup), [(200, 30)]);
+}
+
+/// And content that narrows keeps the width until it has settled, as a
+/// shrinking height does: the close plays inside the popup rather than cut.
+#[test]
+fn a_narrowing_popup_keeps_its_width_until_it_has_settled() {
+    let wide = create_signal(true);
+    let Some((mut app, popup)) = content_popup(move || {
+        container().height(30.0).child(
+            container().height(30.0).width(
+                (move || if wide.get() { 200.0 } else { 120.0 })
+                    .transition(Transition::new(100.0, TimingFunction::Linear)),
+            ),
+        )
+    }) else {
+        return;
+    };
+    assert_eq!(app.physical_size(popup), (200, 30), "opened wide");
+    let t0 = Instant::now();
+    app.step_at(t0);
+    wide.set(false);
+    holds_then_asks_once_for(&mut app, popup, t0, Headless::popup_sizes_asked, (120, 30));
+}
+
+/// A maximum is the content's, as on a content-sized layer surface: a label
+/// capped at 150 wraps there, and the popup is as wide as the longest line it
+/// wrapped to — never past 150 — and as tall as the lines.
+#[test]
+fn a_popup_whose_content_is_capped_wraps_there() {
+    guido::load_font(include_bytes!("assets/DejaVuSansMono.ttf").to_vec());
+    let label = |cap: f32| {
+        move || {
+            container().width(natural().at_most(cap)).child(
+                text("a tooltip far longer than the room it is given")
+                    .font_size(14.0)
+                    .font_family(FontFamily::name("DejaVu Sans Mono")),
+            )
+        }
+    };
+    let Some((app, one_line)) = content_popup(label(1000.0)) else {
+        return;
+    };
+    let (wide, line) = app.physical_size(one_line);
+    drop(app);
+    assert!(wide > 150, "the label does not fit in 150: {wide}");
+
+    let Some((app, capped)) = content_popup(label(150.0)) else {
+        return;
+    };
+    let (width, height) = app.physical_size(capped);
+    assert!(width <= 150, "held at the cap: {width}");
+    assert!(
+        height > line,
+        "wrapped to more than one line: {height} vs {line}"
+    );
 }
 
 /// A close interrupted by a reopen asks for nothing: the surface never shrank,
@@ -6102,7 +6247,11 @@ fn a_drawn_popup_is_not_drawn_again_for_nothing() {
     let parent = app.surface(content_bar(), measuring_24);
     app.configure(parent, 200, 24, 1.0);
     app.step();
-    let popup = spawn_popup(parent, PopupConfig::new(80).height(40), measuring_24);
+    let popup = spawn_popup(
+        parent,
+        PopupConfig::new().width(80).height(40),
+        measuring_24,
+    );
     app.step();
     app.step();
 

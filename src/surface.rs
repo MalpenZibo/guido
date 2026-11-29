@@ -413,7 +413,7 @@ pub(crate) fn needs_content_measure(config: &SurfaceConfig) -> bool {
 }
 
 /// The size a content-sized surface asks for, from what its content measured:
-/// a layer surface on its content axes, an auto-height popup on its height.
+/// a layer surface or a popup, on its content axes.
 ///
 /// The measure reads where animations are going, so a growth is asked for at
 /// once and plays inside the size it ends at. A shrink waits: while the measure
@@ -562,6 +562,14 @@ impl SurfaceExtent {
 
     pub(crate) fn is_content(self) -> bool {
         matches!(self, SurfaceExtent::Content)
+    }
+
+    /// The pin a measure holds this axis at, or `None` to measure it.
+    pub(crate) fn fixed(self) -> Option<u32> {
+        match self {
+            SurfaceExtent::Fixed(v) => Some(v),
+            SurfaceExtent::Content => None,
+        }
     }
 }
 
@@ -1003,7 +1011,8 @@ pub type PopupGravity = PopupAnchor;
 /// # let menu_widget = || text("menu");
 /// spawn_popup(
 ///     bar_surface_id,
-///     PopupConfig::new(250)
+///     PopupConfig::new()
+///         .width(250)
 ///         .anchor_rect(button_rect)
 ///         .anchor(PopupAnchor::Bottom)
 ///         .gravity(PopupGravity::Bottom)
@@ -1013,17 +1022,22 @@ pub type PopupGravity = PopupAnchor;
 /// ```
 #[derive(Clone)]
 pub struct PopupConfig {
-    /// Popup width in logical pixels.
-    pub width: u32,
-    /// Popup height in logical pixels. `None` (the default) sizes the popup
-    /// to its content: the widget is laid out at the given width before the
-    /// popup is created, and repositioned when its content height changes
-    /// (submenus expanding, lists growing) — at once when it grows, and once
+    /// Popup width in logical pixels, or [`SurfaceExtent::Content`] (the
+    /// default) to size it to its content.
+    pub width: SurfaceExtent,
+    /// Popup height in logical pixels, or [`SurfaceExtent::Content`] (the
+    /// default) to size it to its content.
+    ///
+    /// A content axis is measured as a content-sized layer surface's is, before
+    /// the popup is created: the width with no maximum, held under the
+    /// output's size, then the height for that width. A maximum is the
+    /// content's to give — `width(natural().at_most(300))` — and text wraps
+    /// there. The popup is repositioned when its content's size changes
+    /// (submenus expanding, a label growing) — at once when it grows, and once
     /// the content has settled when it shrinks, so a close is not cut off in
-    /// its first frame. Content using `height(fill())`
-    /// resolves to the screen-height cap — give such popups an explicit
-    /// height instead.
-    pub height: Option<u32>,
+    /// its first frame. Content using `fill()` on a content axis sizes to what
+    /// it holds, as on a scroller's axis.
+    pub height: SurfaceExtent,
     /// Rectangle the popup anchors to, in parent surface coordinates.
     pub anchor_rect: Rect,
     /// Which point of the anchor rect to attach to.
@@ -1040,13 +1054,19 @@ pub struct PopupConfig {
     pub background_color: Color,
 }
 
+impl Default for PopupConfig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PopupConfig {
-    /// Create a popup configuration with the given width; the height sizes
-    /// to the content (see [`PopupConfig::height`] to fix it instead).
-    pub fn new(width: u32) -> Self {
+    /// Create a popup configuration that sizes to its content on both axes;
+    /// [`width`](Self::width) and [`height`](Self::height) pin them instead.
+    pub fn new() -> Self {
         Self {
-            width,
-            height: None,
+            width: SurfaceExtent::Content,
+            height: SurfaceExtent::Content,
             anchor_rect: Rect::new(0.0, 0.0, 1.0, 1.0),
             anchor: PopupAnchor::Bottom,
             gravity: PopupGravity::Bottom,
@@ -1056,10 +1076,29 @@ impl PopupConfig {
         }
     }
 
-    /// Fix the popup height instead of sizing it to the content.
-    pub fn height(mut self, height: u32) -> Self {
-        self.height = Some(height);
+    /// Set the popup width: logical pixels, or [`content()`] to size it to
+    /// its content.
+    pub fn width(mut self, width: impl Into<SurfaceExtent>) -> Self {
+        self.width = width.into();
         self
+    }
+
+    /// Set the popup height: logical pixels, or [`content()`] to size it to
+    /// its content.
+    pub fn height(mut self, height: impl Into<SurfaceExtent>) -> Self {
+        self.height = height.into();
+        self
+    }
+
+    /// The axes a measure holds, and `None` for those it measures.
+    pub(crate) fn pins(&self) -> (Option<u32>, Option<u32>) {
+        (self.width.fixed(), self.height.fixed())
+    }
+
+    /// [`pins`](Self::pins) for a popup that follows its content on some
+    /// axis, and `None` for one pinned on both, which has nothing to follow.
+    pub(crate) fn content_pins(&self) -> Option<(Option<u32>, Option<u32>)> {
+        Some(self.pins()).filter(|(w, h)| w.is_none() || h.is_none())
     }
 
     /// Set the rectangle the popup anchors to (parent surface coordinates).
@@ -1456,7 +1495,8 @@ pub(crate) fn mark_popup_dismissed(id: SurfaceId) {
 /// let button_rect = button_ref.rect().get();
 /// let popup = spawn_popup(
 ///     bar_id,
-///     PopupConfig::new(250)
+///     PopupConfig::new()
+///         .width(250)
 ///         .anchor_rect(button_rect)
 ///         .grab(),
 ///     move || menu_widget(),
@@ -1698,7 +1738,7 @@ mod tests {
     }
 
     fn popup() -> PopupHandle {
-        spawn_popup(SurfaceId::next(), PopupConfig::new(120), || {
+        spawn_popup(SurfaceId::next(), PopupConfig::new().width(120), || {
             crate::widgets::container()
         })
     }

@@ -61,7 +61,8 @@ fn submenu_entry(parent: Rc<RefCell<Option<PopupHandle>>>, open: RwSignal<bool>)
             // nested one, and what puts it above its parent in the grab chain.
             let child = spawn_popup(
                 parent_id,
-                PopupConfig::new(180)
+                PopupConfig::new()
+                    .width(180)
                     .anchor_rect(entry_ref.rect().get())
                     .anchor(PopupAnchor::Right)
                     .gravity(PopupGravity::Right)
@@ -151,7 +152,8 @@ fn main() {
 
                                 let popup = spawn_popup(
                                     bar_id_for_click.borrow().unwrap(),
-                                    PopupConfig::new(220)
+                                    PopupConfig::new()
+                                        .width(220)
                                         .anchor_rect(button_ref.rect().get())
                                         .anchor(PopupAnchor::Top)
                                         .gravity(PopupGravity::Top)

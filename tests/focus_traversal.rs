@@ -578,11 +578,15 @@ fn a_popup_keeps_tab_among_its_own_fields() {
             .layout(Flex::column())
             .children(outside.map(field))
     });
-    let popup = spawn_popup(parent, PopupConfig::new(200).height(60), move || {
-        container()
-            .layout(Flex::column())
-            .children(inside.map(field))
-    });
+    let popup = spawn_popup(
+        parent,
+        PopupConfig::new().width(200).height(60),
+        move || {
+            container()
+                .layout(Flex::column())
+                .children(inside.map(field))
+        },
+    );
     at += Duration::from_millis(16);
     app.step_at(at);
 

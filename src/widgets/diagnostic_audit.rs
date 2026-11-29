@@ -99,7 +99,7 @@ fn diagnostics_from_full_lifecycle(widget: impl Widget + 'static) -> u64 {
     report_count() - before
 }
 
-/// What the loop does to a content-sized surface (and an auto-height popup)
+/// What the loop does to a content-sized surface (a layer surface or a popup)
 /// before laying it out: measure its natural size, capped by the output it is
 /// shown on. That runs in the main loop, where nothing tracks, so whichever
 /// output it asks about it has to ask as a snapshot.
