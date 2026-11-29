@@ -157,6 +157,10 @@ jobs:
     # 26.0.8 draws every gradient on a rounded shape as its first stop (#937);
     # these goldens were blessed on 24.04's Mesa 25.2 and hold on Mesa 26.2.
     runs-on: ubuntu-24.04
+    # How long one run of the suite took here, which sizes the mutation shards'
+    # timeout: see `mutants` below.
+    outputs:
+      suite-seconds: ${{ steps.suite.outputs.seconds }}
     env:
       # Without an adapter every test that needs one skips itself, which would
       # report green here for the one reason that matters. In CI a skip is a
@@ -206,8 +210,18 @@ jobs:
       # no tests. Nothing has to be added
       # here when a target is added, which is the property the old list did not
       # have.
+      #
+      # Built first and run second, so the run's time is the suite's alone,
+      # which is what a mutant's test phase is: cargo-mutants builds a mutant
+      # before it tests it, and times the two apart.
+      - name: Build every test
+        run: cargo test --all-features --tests --no-run
       - name: Run every test, against a rasterizer
-        run: cargo test --all-features --tests
+        id: suite
+        run: |
+          start=$(date +%s)
+          cargo test --all-features --tests
+          echo "seconds=$(($(date +%s) - start))" >> "$GITHUB_OUTPUT"
       - name: Upload the pixels that moved
         if: failure()
         uses: actions/upload-artifact@v4
@@ -296,7 +310,14 @@ jobs:
       # Every shard gets the same diff and the same arguments, which is what
       # makes `--shard k/4` divide the same list of mutants. With the baseline
       # skipped cargo-mutants cannot time the suite itself, so `--timeout` is
-      # set: the slowest test run of any mutant on #277's diff took 10 seconds.
+      # given, sized from how long `golden` took to run the same tests on the
+      # same image (`.github/mutants-timeout.sh`, #980). It used to be a fixed
+      # 120 s, ten times #277's slowest run; by #977 the suite took longer than
+      # that, and every mutant not caught in its first two minutes read as a
+      # timeout, caught or missed alike.
+      - name: Size the test timeout from the suite
+        id: timeout
+        run: echo "seconds=$(.github/mutants-timeout.sh size '${{ needs.golden.outputs.suite-seconds }}')" >> "$GITHUB_OUTPUT"
       - name: Mutate what changed
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
@@ -309,7 +330,14 @@ jobs:
         run: >
           cargo mutants --in-diff /tmp/pull-request.diff --all-features
           -C --lib -C --tests --no-shuffle
-          --shard ${{ matrix.shard }}/4 --in-place --baseline=skip --timeout 120
+          --shard ${{ matrix.shard }}/4 --in-place --baseline=skip
+          --timeout ${{ steps.timeout.outputs.seconds }}
+      # Whether mutants pass or not, a passing test run that came close to the
+      # timeout says the measurement and the shards have drifted apart: red
+      # here before mutants start reading as timeouts again.
+      - name: The timeout still fits the suite
+        if: always() && hashFiles('mutants.out/outcomes.json') != ''
+        run: .github/mutants-timeout.sh margin mutants.out/outcomes.json '${{ steps.timeout.outputs.seconds }}'
       - name: Upload what survived
         if: failure()
         uses: actions/upload-artifact@v4
