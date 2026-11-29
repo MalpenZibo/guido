@@ -274,7 +274,7 @@ text(move || state.title.get());
 # }
 ```
 
-Use `.writers()` to get `Send` handles for background task updates:
+Use `.writers()` to get `Send` handles for background task updates. It is there when every field is `Send`; a field that is not, such as one holding a signal, still gets its signal:
 
 ```rust,ignore
 # // not compiled: the task body is tokio's, and the book's samples are
@@ -306,7 +306,7 @@ Generic structs are supported — the generated types carry the same generic par
 # extern crate guido;
 # use guido::prelude::*;
 #[derive(Clone, PartialEq, SignalFields)]
-pub struct Pair<A: Clone + PartialEq + Send + 'static, B: Clone + PartialEq + Send + 'static> {
+pub struct Pair<A: Clone + PartialEq + 'static, B: Clone + PartialEq + 'static> {
     pub first: A,
     pub second: B,
 }

@@ -726,7 +726,8 @@ fn to_pascal_case(s: &str) -> String {
 ///
 /// Generates two companion structs for a given struct:
 /// - `{Name}Signals` — contains a `Signal<T>` for each field (`Copy`)
-/// - `{Name}Writers` — contains a `WriteSignal<T>` for each field (`Copy + Send`)
+/// - `{Name}Writers` — contains a `WriteSignal<T>` for each field (`Copy + Send`),
+///   from `writers()`, which is there when every field is `Send`
 ///
 /// Supports generic structs — the generated types carry the same generic parameters.
 ///
@@ -756,7 +757,7 @@ fn to_pascal_case(s: &str) -> String {
 /// ```ignore
 /// // not compiled: see the `component` sample above.
 /// #[derive(Clone, PartialEq, SignalFields)]
-/// pub struct Pair<A: Clone + PartialEq + Send + 'static, B: Clone + PartialEq + Send + 'static> {
+/// pub struct Pair<A: Clone + PartialEq + 'static, B: Clone + PartialEq + 'static> {
 ///     pub first: A,
 ///     pub second: B,
 /// }
@@ -827,6 +828,18 @@ pub fn derive_signal_fields(input: TokenStream) -> TokenStream {
         quote! { self.#name.set(state.#name); }
     });
 
+    // A field's signal needs only `Clone`; a writer sends the value across
+    // threads, so what makes or uses one asks each field for `Send`. The
+    // `for<'__send>` keeps the bound from being trivial on a concrete field, so
+    // a field that is not `Send` leaves `writers()` out instead of failing the
+    // derive.
+    let mut send_where = input.generics.clone();
+    let send_predicates = &mut send_where.make_where_clause().predicates;
+    for ty in &field_types {
+        send_predicates.push(syn::parse_quote! { for<'__send> #ty: ::core::marker::Send });
+    }
+    let (_, _, send_where_clause) = send_where.split_for_impl();
+
     let expanded = quote! {
         #vis struct #signals_name #impl_generics #where_clause {
             #(#signals_fields,)*
@@ -845,7 +858,9 @@ pub fn derive_signal_fields(input: TokenStream) -> TokenStream {
                     #(#new_inits,)*
                 }
             }
+        }
 
+        impl #impl_generics #signals_name #ty_generics #send_where_clause {
             pub fn writers(&self) -> #writers_name #ty_generics {
                 #writers_name {
                     #(#writers_inits,)*
@@ -863,7 +878,7 @@ pub fn derive_signal_fields(input: TokenStream) -> TokenStream {
         }
         impl #impl_generics Copy for #writers_name #ty_generics #where_clause {}
 
-        impl #impl_generics #writers_name #ty_generics #where_clause {
+        impl #impl_generics #writers_name #ty_generics #send_where_clause {
             pub fn set(&self, state: #struct_name #ty_generics) {
                 ::guido::reactive::__internal::batch(|| {
                     #(#set_calls)*

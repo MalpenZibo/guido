@@ -156,7 +156,7 @@ create_task(move |ctx| async move {
 
 ```rust
 #[derive(Clone, PartialEq, SignalFields)]
-pub struct Pair<A: Clone + PartialEq + Send + 'static, B: Clone + PartialEq + Send + 'static> {
+pub struct Pair<A: Clone + PartialEq + 'static, B: Clone + PartialEq + 'static> {
     pub first: A,
     pub second: B,
 }
