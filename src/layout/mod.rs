@@ -307,10 +307,15 @@ pub fn at_most(max: impl IntoF32) -> Length {
 
 /// Create a length that fills all available space.
 ///
-/// On an axis with no maximum — the scrolled axis of a scroller's content —
-/// there is no space to fill, and the length sizes to its content instead.
+/// On an axis with no maximum — the scrolled axis of a scroller's content, or
+/// the natural axis of a [`natural`] box — there is no space to fill, and the
+/// length sizes to its content instead.
 /// [`Scroll::fill_viewport`](crate::widgets::Scroll::fill_viewport) is how a
 /// scroller gives it the visible area to fill.
+///
+/// A box that keeps its content's size even past its parent's, cut off only
+/// where the parent hides its overflow, needs no scroller: that is
+/// [`natural`].
 ///
 /// # Examples
 /// ```
