@@ -69,6 +69,9 @@ pub type ScrollCallback = Rc<dyn Fn(f32, f32, ScrollSource)>;
 pub type PointerMoveCallback = Rc<dyn Fn(f32, f32)>;
 /// Callback for mouse down events (x, y in container-local coords)
 pub type MouseDownCallback = Rc<dyn Fn(f32, f32)>;
+/// Callback for a left press heard on its way down (x, y in container-local
+/// coords), answering whether it took the press
+pub type MouseDownCaptureCallback = Rc<dyn Fn(f32, f32) -> EventResponse>;
 /// Callback for mouse up events (x, y in container-local coords)
 pub type MouseUpCallback = Rc<dyn Fn(f32, f32)>;
 
@@ -230,6 +233,7 @@ pub(super) struct InteractionState {
     pub(super) on_scroll: Option<ScrollCallback>,
     pub(super) on_pointer_move: Option<PointerMoveCallback>,
     pub(super) on_mouse_down: Option<MouseDownCallback>,
+    pub(super) on_mouse_down_capture: Option<MouseDownCaptureCallback>,
     pub(super) on_mouse_up: Option<MouseUpCallback>,
     /// Which press of a run the press held now was — its
     /// [`count`](Event::MouseDown::count) — so the release knows whether it
@@ -303,6 +307,7 @@ impl Default for InteractionState {
             on_scroll: None,
             on_pointer_move: None,
             on_mouse_down: None,
+            on_mouse_down_capture: None,
             on_mouse_up: None,
             press_count: 0,
             focusable: false,
@@ -1553,6 +1558,30 @@ impl Container {
         self
     }
 
+    /// Called for a left press inside the bounds before anything inside hears
+    /// it, so a container can see a press it does not take: a tooltip closing
+    /// when the button it wraps is pressed. The web's capture phase, React's
+    /// `onPointerDownCapture`, WPF's `PreviewMouseDown`.
+    ///
+    /// The press goes down from the outermost container, and each capture
+    /// listener it lands inside hears it before the ones inside it. `Ignored`
+    /// lets it go on as if nothing had heard it: to the next capture inward,
+    /// to the children, and back up through the handlers that take presses.
+    /// `Handled` stops it there: nothing inside hears it, and neither do this
+    /// container's own handlers.
+    ///
+    /// A press is inside where the container's shape is and nothing above
+    /// clips it away. A finger landing is a press.
+    ///
+    /// The arguments are [`on_mouse_down`](Self::on_mouse_down)'s.
+    pub fn on_mouse_down_capture<F: Fn(f32, f32) -> EventResponse + 'static>(
+        mut self,
+        callback: F,
+    ) -> Self {
+        self.interact_mut().on_mouse_down_capture = Some(Rc::new(callback));
+        self
+    }
+
     pub fn on_mouse_up<F: Fn(f32, f32) + 'static>(mut self, callback: F) -> Self {
         self.interact_mut().on_mouse_up = Some(Rc::new(callback));
         self
@@ -2461,6 +2490,13 @@ impl Widget for Container {
         // Before anything below can return: a point over this container's
         // scrollbar is still a point over this container.
         self.claim_the_cursor(tree, &hit, &local_event);
+
+        // A press on its way down, before anything inside has it (#973). After
+        // the cursor, so a press the capture takes still shows this
+        // container's.
+        if self.capture_press(&hit, &local_event) == EventResponse::Handled {
+            return EventResponse::Handled;
+        }
 
         let at = tree.event_instant();
 

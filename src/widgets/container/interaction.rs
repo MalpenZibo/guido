@@ -601,6 +601,29 @@ impl Container {
             })
     }
 
+    /// Hand a left press inside this container to its capture listener, before
+    /// anything inside has it.
+    pub(super) fn capture_press(&self, hit: &HitContext, local: &Event) -> EventResponse {
+        let capture = self
+            .interaction
+            .as_ref()
+            .and_then(|ix| ix.on_mouse_down_capture.as_ref());
+        match (capture, local) {
+            (
+                Some(capture),
+                Event::MouseDown {
+                    at: Some(at),
+                    button: MouseButton::Left,
+                    ..
+                },
+            ) if hit.contains(Some(*at)) => {
+                let at = hit.rebase(*at);
+                capture(at.x, at.y)
+            }
+            _ => EventResponse::Ignored,
+        }
+    }
+
     /// Whether this container declares `when_focused` and the focus is
     /// currently inside it.
     fn holds_the_focus_it_draws(&self, id: WidgetId) -> bool {
