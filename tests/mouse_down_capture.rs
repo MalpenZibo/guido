@@ -1,6 +1,7 @@
-//! A container can see a left press inside it on the way down, before
-//! anything inside has it, and let it through (#973): `on_mouse_down_capture`,
-//! the press's counterpart of `on_key_down_capture`.
+//! A container can see a press inside it on the way down, before anything
+//! inside has it, and let it through (#973): `on_mouse_down_capture`, the
+//! press's counterpart of `on_key_down_capture`. It hears every button and is
+//! told which (#979).
 //!
 //! `on_mouse_down` cannot do it. It runs after the children, so a button
 //! inside that takes the press means it is never called, and it always takes
@@ -30,9 +31,9 @@ fn capture(
     log: &Log,
     name: &'static str,
     response: EventResponse,
-) -> impl Fn(f32, f32) -> EventResponse + 'static {
+) -> impl Fn(f32, f32, MouseButton) -> EventResponse + 'static {
     let log = log.clone();
-    move |_, _| {
+    move |_, _, _| {
         log.borrow_mut().push(name);
         response
     }
@@ -146,17 +147,21 @@ fn a_press_where_an_ancestor_clips_the_container_away_is_not_heard() {
     h.click(80.0, 80.0);
     assert!(heard(&log).is_empty(), "{:?}", heard(&log));
 
-    // The chord opens inside the clip, on the right button the capture does
-    // not hear, and its left press lands where the clip cuts the wrapper off.
+    // The chord opens inside the clip on the right button, which the capture
+    // hears, and its left press lands where the clip cuts the wrapper off.
     h.send(Event::mouse_down(20.0, 20.0, MouseButton::Right));
     h.send(Event::mouse_move(80.0, 80.0));
     h.send(Event::mouse_down(80.0, 80.0, MouseButton::Left));
     h.send(Event::mouse_up(80.0, 80.0, MouseButton::Left));
     h.send(Event::mouse_up(80.0, 80.0, MouseButton::Right));
-    assert!(heard(&log).is_empty(), "{:?}", heard(&log));
+    assert_eq!(heard(&log), ["capture"], "the right press only");
 
     h.click(20.0, 20.0);
-    assert_eq!(heard(&log), ["capture", "button"], "inside the clip");
+    assert_eq!(
+        heard(&log),
+        ["capture", "capture", "button"],
+        "inside the clip"
+    );
 }
 
 /// Nested captures hear the press on its way down: the outermost first.
@@ -188,7 +193,7 @@ fn a_capture_hears_the_press_where_it_landed_in_its_own_coordinates() {
             container()
                 .width(100.0)
                 .height(100.0)
-                .on_mouse_down_capture(move |x, y| {
+                .on_mouse_down_capture(move |x, y, _| {
                     *seen.borrow_mut() = Some((x, y));
                     EventResponse::Ignored
                 }),
@@ -212,15 +217,120 @@ fn a_finger_press_is_heard() {
     assert_eq!(heard(&log), ["capture", "button"]);
 }
 
-/// Only the left press, as `on_mouse_down` has it: other buttons keep their
-/// own handlers.
-#[test]
-fn a_right_press_is_not_heard() {
-    let log = log();
-    let mut h = Harness::laid_out(wrapper(&log, EventResponse::Ignored), 400.0, 400.0);
+/// A capture that writes `name` and the button it was told, and answers
+/// `response`.
+fn capture_button(
+    log: &Log,
+    response: EventResponse,
+) -> impl Fn(f32, f32, MouseButton) -> EventResponse + 'static {
+    let log = log.clone();
+    move |_, _, button| {
+        log.borrow_mut().push(match button {
+            MouseButton::Left => "capture left",
+            MouseButton::Right => "capture right",
+            MouseButton::Middle => "capture middle",
+        });
+        response
+    }
+}
 
-    h.send(Event::mouse_down(20.0, 20.0, MouseButton::Right));
-    h.send(Event::mouse_up(20.0, 20.0, MouseButton::Right));
+/// A 40×40 control at the origin that answers each button with its own
+/// handler.
+fn every_button(log: &Log) -> Container {
+    container()
+        .width(40.0)
+        .height(40.0)
+        .on_click(click(log, "left"))
+        .on_right_click(click(log, "right"))
+        .on_middle_click(click(log, "middle"))
+}
+
+fn press(h: &mut Harness, x: f32, y: f32, button: MouseButton) {
+    h.send(Event::mouse_down(x, y, button));
+    h.send(Event::mouse_up(x, y, button));
+}
+
+/// Every button is heard on its way down, and the capture is told which: the
+/// tooltip over an icon with a context menu closes on the right press too.
+/// What is inside still gets each one.
+#[test]
+fn a_capture_hears_every_button_and_is_told_which() {
+    let log = log();
+    let mut h = Harness::laid_out(
+        container()
+            .width(100.0)
+            .height(100.0)
+            .on_mouse_down_capture(capture_button(&log, EventResponse::Ignored))
+            .child(every_button(&log)),
+        400.0,
+        400.0,
+    );
+
+    for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+        press(&mut h, 20.0, 20.0, button);
+    }
+    assert_eq!(
+        heard(&log),
+        [
+            "capture left",
+            "left",
+            "capture right",
+            "right",
+            "capture middle",
+            "middle"
+        ]
+    );
+}
+
+/// `Handled` keeps a right or middle press from what is inside, as it does a
+/// left one.
+#[test]
+fn a_capture_that_takes_a_right_or_middle_press_keeps_it_from_the_handler_inside() {
+    let log = log();
+    let mut h = Harness::laid_out(
+        container()
+            .width(100.0)
+            .height(100.0)
+            .on_mouse_down_capture(capture_button(&log, EventResponse::Handled))
+            .child(every_button(&log)),
+        400.0,
+        400.0,
+    );
+
+    press(&mut h, 20.0, 20.0, MouseButton::Right);
+    press(&mut h, 20.0, 20.0, MouseButton::Middle);
+    assert_eq!(heard(&log), ["capture right", "capture middle"]);
+}
+
+/// Whatever the button, a press outside the container, or where an ancestor
+/// clips it away, is not heard.
+#[test]
+fn a_right_or_middle_press_outside_or_clipped_away_is_not_heard() {
+    let log = log();
+    let mut h = Harness::laid_out(
+        container()
+            .width(300.0)
+            .height(300.0)
+            .layout(Flex::row())
+            .child(
+                container()
+                    .width(50.0)
+                    .height(100.0)
+                    .overflow(Overflow::Hidden)
+                    .child(
+                        container()
+                            .width(natural())
+                            .child(wrapper(&log, EventResponse::Ignored)),
+                    ),
+            ),
+        400.0,
+        400.0,
+    );
+
+    for button in [MouseButton::Right, MouseButton::Middle] {
+        press(&mut h, 80.0, 80.0, button);
+        press(&mut h, 200.0, 200.0, button);
+    }
     assert!(heard(&log).is_empty(), "{:?}", heard(&log));
 }
 
@@ -268,4 +378,65 @@ fn a_capture_only_layer_does_not_cover_the_sibling_beneath() {
 
     h.click(20.0, 20.0);
     assert_eq!(heard(&log), ["layer", "button"]);
+}
+
+/// A capture that writes which button it heard.
+fn buttons(log: &Log) -> impl Fn(f32, f32, MouseButton) -> EventResponse + 'static {
+    let log = log.clone();
+    move |_, _, button| {
+        log.borrow_mut().push(match button {
+            MouseButton::Left => "left",
+            MouseButton::Right => "right",
+            MouseButton::Middle => "middle",
+        });
+        EventResponse::Ignored
+    }
+}
+
+/// Reached, and still not heard: a press in a rounded corner is inside what
+/// the container is offered, outside its shape, whatever the button.
+#[test]
+fn a_press_in_a_rounded_corner_is_not_heard_by_any_button() {
+    let log = log();
+    let mut h = Harness::laid_out(
+        container()
+            .width(100.0)
+            .height(100.0)
+            .corners(40.0)
+            .background(Color::RED)
+            .on_mouse_down_capture(buttons(&log)),
+        400.0,
+        400.0,
+    );
+
+    for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+        press(&mut h, 2.0, 2.0, button);
+    }
+    assert!(heard(&log).is_empty(), "{:?}", heard(&log));
+
+    press(&mut h, 50.0, 50.0, MouseButton::Right);
+    assert_eq!(heard(&log), ["right"], "and inside it is");
+}
+
+/// A second button pressed while the first is held keeps the route the first
+/// opened (#625), and a capture on that route hears it, told which button:
+/// `mousedown` and WPF's `PreviewMouseDown` fire for it, as guido's own
+/// `on_right_click` does.
+#[test]
+fn a_second_button_pressed_while_the_first_is_held_is_heard() {
+    let log = log();
+    let mut h = Harness::laid_out(
+        container()
+            .width(100.0)
+            .height(100.0)
+            .on_mouse_down_capture(buttons(&log)),
+        400.0,
+        400.0,
+    );
+
+    h.send(Event::mouse_down(50.0, 50.0, MouseButton::Left));
+    h.send(Event::mouse_down(50.0, 50.0, MouseButton::Right));
+    h.send(Event::mouse_up(50.0, 50.0, MouseButton::Right));
+    h.send(Event::mouse_up(50.0, 50.0, MouseButton::Left));
+    assert_eq!(heard(&log), ["left", "right"]);
 }

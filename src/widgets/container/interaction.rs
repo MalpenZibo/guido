@@ -601,7 +601,7 @@ impl Container {
             })
     }
 
-    /// Hand a left press inside this container to its capture listener, before
+    /// Hand a press inside this container to its capture listener, before
     /// anything inside has it.
     pub(super) fn capture_press(&self, hit: &HitContext, local: &Event) -> EventResponse {
         let capture = self
@@ -613,12 +613,12 @@ impl Container {
                 Some(capture),
                 Event::MouseDown {
                     at: Some(at),
-                    button: MouseButton::Left,
+                    button,
                     ..
                 },
             ) if hit.contains(Some(*at)) => {
                 let at = hit.rebase(*at);
-                capture(at.x, at.y)
+                capture(at.x, at.y, *button)
             }
             _ => EventResponse::Ignored,
         }

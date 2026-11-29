@@ -69,9 +69,9 @@ pub type ScrollCallback = Rc<dyn Fn(f32, f32, ScrollSource)>;
 pub type PointerMoveCallback = Rc<dyn Fn(f32, f32)>;
 /// Callback for mouse down events (x, y in container-local coords)
 pub type MouseDownCallback = Rc<dyn Fn(f32, f32)>;
-/// Callback for a left press heard on its way down (x, y in container-local
-/// coords), answering whether it took the press
-pub type MouseDownCaptureCallback = Rc<dyn Fn(f32, f32) -> EventResponse>;
+/// Callback for a press heard on its way down (x, y in container-local coords,
+/// and the button), answering whether it took the press
+pub type MouseDownCaptureCallback = Rc<dyn Fn(f32, f32, MouseButton) -> EventResponse>;
 /// Callback for mouse up events (x, y in container-local coords)
 pub type MouseUpCallback = Rc<dyn Fn(f32, f32)>;
 
@@ -1558,9 +1558,9 @@ impl Container {
         self
     }
 
-    /// Called for a left press inside the bounds before anything inside hears
-    /// it, so a container can see a press it does not take: a tooltip closing
-    /// when the button it wraps is pressed. The web's capture phase, React's
+    /// Called for a press of any button inside the bounds before anything
+    /// inside hears it, so a container can see a press it does not take: a
+    /// tooltip closing when the button it wraps is pressed. The web's capture phase, React's
     /// `onPointerDownCapture`, WPF's `PreviewMouseDown`.
     ///
     /// The press goes down from the outermost container, and each capture
@@ -1573,8 +1573,11 @@ impl Container {
     /// A press is inside where the container's shape is and nothing above
     /// clips it away. A finger landing is a press.
     ///
-    /// The arguments are [`on_mouse_down`](Self::on_mouse_down)'s.
-    pub fn on_mouse_down_capture<F: Fn(f32, f32) -> EventResponse + 'static>(
+    /// The arguments are where the press landed, in this container's own
+    /// coordinates as [`on_mouse_down`](Self::on_mouse_down) has them, and the
+    /// button pressed: a tooltip closes on any of them, as GTK's, Qt's and the
+    /// web's do, while the button inside keeps its own handler for each.
+    pub fn on_mouse_down_capture<F: Fn(f32, f32, MouseButton) -> EventResponse + 'static>(
         mut self,
         callback: F,
     ) -> Self {
