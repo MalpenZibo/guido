@@ -1,4 +1,4 @@
-use super::owner::{child_scope, register_effect};
+use super::owner::{child_scope, current_owner_is_paused, register_effect};
 use super::runtime::{EffectId, batch, run_effect_by_id, with_runtime};
 
 /// Run `f` now, and again whenever a signal it read changes.
@@ -57,7 +57,8 @@ where
     F: FnMut() + 'static,
 {
     let scope = child_scope();
-    let id = with_runtime(|rt| rt.allocate_effect(Box::new(f), scope, memo));
+    let paused = current_owner_is_paused();
+    let id = with_runtime(|rt| rt.allocate_effect(Box::new(f), scope, memo, paused));
 
     // Initial run establishes dependencies. Runs outside the runtime borrow, so
     // the callback can freely write signals or create new ones. Batched, so
