@@ -1,4 +1,4 @@
-use super::owner::{child_scope, register_effect};
+use super::owner::{child_scope, current_owner_is_paused, register_effect};
 use super::runtime::{EffectId, batch, run_effect_by_id, with_runtime};
 
 /// Run `f` now, and again whenever a signal it read changes.
@@ -57,13 +57,20 @@ where
     F: FnMut() + 'static,
 {
     let scope = child_scope();
-    let id = with_runtime(|rt| rt.allocate_effect(Box::new(f), scope, memo));
+    // Made in a paused scope, an effect waits for the resume to run at all. A
+    // memo cannot: its first run is what gives it a value. It runs now and is
+    // paused after, so what it misses runs on resume like any effect's.
+    let paused = current_owner_is_paused();
+    let id = with_runtime(|rt| rt.allocate_effect(Box::new(f), scope, memo, paused && !memo));
 
     // Initial run establishes dependencies. Runs outside the runtime borrow, so
     // the callback can freely write signals or create new ones. Batched, so
     // the effects its writes wake run after it, once it is subscribed, as they
     // do after a later run.
     batch(|| run_effect_by_id(id));
+    if paused && memo {
+        with_runtime(|rt| rt.set_effects_paused(&[id], true));
+    }
 
     // Register with the current owner for automatic cleanup
     register_effect(id);

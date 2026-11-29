@@ -487,14 +487,15 @@ impl Runtime {
         }
     }
 
-    /// `memo` says the effect is a memo's (see `PendingEffects`).
+    /// `memo` says the effect is a memo's (see `PendingEffects`), and `paused`
+    /// whether it starts paused (see `owner::pause_owner`).
     pub fn allocate_effect(
         &mut self,
         callback: Box<dyn FnMut()>,
         scope: OwnerId,
         memo: bool,
+        paused: bool,
     ) -> EffectId {
-        let paused = super::owner::current_owner_is_paused();
         // Reuse a freed slot if available, bumping its generation so stale
         // ids for the previous occupant can never act on this effect
         if let Some(index) = self.free_effect_indices.pop() {
