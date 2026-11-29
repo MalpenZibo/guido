@@ -755,6 +755,9 @@ fn an_image_whose_texture_is_gone_is_decoded_again() {
     app.step();
     assert!(is_red(app.read_pixel(surface, 10, 10)));
 
+    // Held, so the frames between are the ones before the decode lands
+    // however fast the worker is (#978).
+    let hold = app.hold_image_decodes();
     app.forget_image_textures();
     // Something else asks for a frame, which draws the image again.
     backdrop.set(Color::rgb(0.0, 0.0, 0.9));
@@ -765,6 +768,7 @@ fn an_image_whose_texture_is_gone_is_decoded_again() {
         "nothing to draw until the decode lands again"
     );
 
+    hold.release();
     app.wait_for_image_decodes();
     app.step();
     assert!(
