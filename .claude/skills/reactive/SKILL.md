@@ -11,7 +11,7 @@ Single-threaded, SolidJS-shaped, thread-local runtime. Full reference in
 ## The types
 
 - `RwSignal<T>` (8 bytes) — read and write. `create_signal` (needs
-  `Clone + PartialEq + Send`). `.get()`, `.set()`, `.update()`, `.writer()`.
+  `Clone`). `.get()`, `.set()`, `.update()`, `.writer()` (needs `T: Send`).
   Becomes a `Signal<T>` with `.read_only()` or `.into()`.
 - `Signal<T>` (12 bytes) — read only. `create_stored` (static, `Clone`) or
   `create_derived` (closure-backed). `.get()`, `.with()`, and nothing that

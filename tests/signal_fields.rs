@@ -250,3 +250,43 @@ fn a_component_prop_can_default_to_a_string_literal() {
     let w = greeting();
     assert_eq!(w.who.get(), "Guest");
 }
+
+// --- Fields that are not `Send` ---
+//
+// A field's signal stays on the main thread, so it needs nothing of the field
+// but `Clone`. Only `writers()` sends values across threads, so only it asks
+// for `Send`, field by field.
+
+#[derive(Clone, PartialEq, SignalFields)]
+struct Panel {
+    open: RwSignal<bool>,
+    title: String,
+}
+
+#[test]
+fn a_field_that_is_not_send_still_gets_its_signal() {
+    let signals = PanelSignals::new(Panel {
+        open: create_signal(false),
+        title: "a".into(),
+    });
+    signals.open.get().set(true);
+    assert!(signals.open.with(|open| open.get()));
+    assert_eq!(signals.title.get(), "a");
+}
+
+#[derive(Clone, PartialEq, SignalFields)]
+struct Local<T: Clone + PartialEq + 'static> {
+    value: T,
+}
+
+#[test]
+fn a_generic_field_needs_send_only_for_writers() {
+    let local = LocalSignals::new(Local {
+        value: std::rc::Rc::new(1),
+    });
+    assert_eq!(*local.value.get(), 1);
+
+    let sendable = LocalSignals::new(Local { value: 1 });
+    sendable.writers().set(Local { value: 2 });
+    assert_eq!(sendable.value.get(), 2);
+}

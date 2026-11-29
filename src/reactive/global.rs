@@ -57,7 +57,7 @@ pub struct GlobalSignal<T: 'static> {
     init: fn() -> T,
 }
 
-impl<T: Clone + Send + 'static> GlobalSignal<T> {
+impl<T: Clone + 'static> GlobalSignal<T> {
     /// Declare a global signal starting from `init()`.
     pub const fn new(init: fn() -> T) -> Self {
         Self { init }

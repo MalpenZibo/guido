@@ -263,7 +263,7 @@ pub fn has_context<T: 'static>() -> bool {
 /// assert_eq!(read_back.get().bg, 1.0);
 /// # });
 /// ```
-pub fn provide_signal_context<T: Clone + PartialEq + Send + 'static>(value: T) -> RwSignal<T> {
+pub fn provide_signal_context<T: Clone + 'static>(value: T) -> RwSignal<T> {
     let signal = create_signal(value);
     provide_context(signal);
     signal

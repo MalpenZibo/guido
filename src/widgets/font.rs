@@ -52,8 +52,8 @@ pub enum FontFamily {
 ///   application still holds is an index into this table, so a recycled slot
 ///   would silently rename a family.
 /// - A thread's table would be worse. `FontFamily` is `Copy` and therefore
-///   `Send`, `create_signal` requires `Send`, and `WriteSignal` is `Send` on
-///   purpose so a background task can write — so
+///   `Send`, so a signal of one has a `writer()`, and `WriteSignal` is `Send`
+///   on purpose so a background task can write — so
 ///   `writer.set(FontFamily::name("Inter"))` from a service would mint an
 ///   index in the worker's table and apply it on the main thread, where it
 ///   names a different family or none at all. `to_cosmic` turns "none" into

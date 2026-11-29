@@ -156,7 +156,7 @@ create_task(move |ctx| async move {
 
 ```rust
 #[derive(Clone, PartialEq, SignalFields)]
-pub struct Pair<A: Clone + PartialEq + Send + 'static, B: Clone + PartialEq + Send + 'static> {
+pub struct Pair<A: Clone + PartialEq + 'static, B: Clone + PartialEq + 'static> {
     pub first: A,
     pub second: B,
 }
@@ -303,7 +303,7 @@ For numeric properties (`f32`, `Length`, `Padding`), integer and float literals 
 
 A property keeps what it was given, as a `Prop<T>`: `Prop::Const` for a static value, `Prop::Reactive` for the other two, `Prop::Unset` for a property nobody declared. Which one it is is decided by the marker `IntoSignal` already carries, so `into_prop` reads the answer off the type rather than asking at runtime — a constant costs the constant and claims no signal slot, which is what #450 was about. `into_signal` is still there and still produces a `Signal<T>` (which is `Copy`) for the callers that want one.
 
-`create_signal` returns `RwSignal<T>` (read-write, Clone+PartialEq+Send) which has `.set()`, `.update()`, and `.writer()`. `Signal<T>` is read-only — use it when you only need to read values.
+`create_signal` returns `RwSignal<T>` (read-write) which has `.set()`, `.update()`, and `.writer()` (for `T: Send`). `Signal<T>` is read-only — use it when you only need to read values.
 
 ## Timers on the UI Thread
 
@@ -388,7 +388,7 @@ refresh.notify();        // Trigger (create_trigger) = RwSignal<()> + set_always
 `set_always` / `update_always` (and their `WriteSignal` counterparts)
 have no `PartialEq` bound — types without meaningful equality can only
 be written this way, and the compiler steers them there. `create_signal`
-itself requires only `Clone + Send`.
+itself requires only `Clone`.
 
 Two caveats define the boundary of this tool:
 
@@ -852,12 +852,12 @@ This behavior helps catch bugs where signals are used after their owner has been
 ### Signal Creation
 
 ```rust
-pub fn create_signal<T: Clone + PartialEq + Send + 'static>(value: T) -> RwSignal<T>;
+pub fn create_signal<T: Clone + 'static>(value: T) -> RwSignal<T>;
 pub fn create_memo<T: Clone + PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T>;
 pub fn create_effect(f: impl Fn() + 'static);
 ```
 
-`create_signal` returns `RwSignal<T>` (8 bytes, read-write). It requires `Send` because `WriteSignal<T>` must be able to queue values from background threads.
+`create_signal` returns `RwSignal<T>` (8 bytes, read-write). The value never leaves the main thread, so it need not be `Send`: a signal can hold other signals, an `Rc`, a list of per-row state. Only `writer()` crosses threads, and it exists only for `T: Send`, because a `WriteSignal<T>` queues values from background threads.
 
 ### Cleanup Functions
 
@@ -878,7 +878,7 @@ impl<T: Clone> RwSignal<T> {
     pub fn get_untracked(&self) -> T;      // Read without tracking
     pub fn set(&self, value: T);           // Set immediately
     pub fn update(&self, f: impl FnOnce(&mut T));  // Mutate in-place
-    pub fn writer(&self) -> WriteSignal<T>;  // Get a Send handle for bg threads
+    pub fn writer(&self) -> WriteSignal<T>;  // Get a Send handle for bg threads (T: Send)
 }
 ```
 

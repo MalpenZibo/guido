@@ -430,6 +430,16 @@ impl<T: Clone + Send + 'static> RwSignal<T> {
     /// `WriteSignal<T>` is `Send` and can be captured in `create_service` closures.
     /// Writes from background threads are queued and applied on the main thread
     /// at the start of the next frame.
+    ///
+    /// The value a writer sends crosses the thread, so a signal whose value is
+    /// not `Send` has no writer:
+    ///
+    /// ```compile_fail,E0599
+    /// # use guido::prelude::*;
+    /// # use std::rc::Rc;
+    /// let shared = create_signal(Rc::new(0));
+    /// let _ = shared.writer();
+    /// ```
     pub fn writer(&self) -> WriteSignal<T> {
         WriteSignal {
             id: self.id,
@@ -559,12 +569,17 @@ impl<T: Clone + Send + 'static> WriteSignal<T> {
 /// count.get();            // read
 /// container().padding(count); // auto-converts to Signal<T> via IntoSignal
 /// ```
-pub fn create_signal<T: Clone + Send + 'static>(value: T) -> RwSignal<T> {
+///
+/// The value stays on the thread that made it, so it need not be `Send`: a
+/// signal can hold other signals, an `Rc`, a list of per-row state. Only a
+/// [`writer()`](RwSignal::writer) crosses threads, and only a `Send` value
+/// has one.
+pub fn create_signal<T: Clone + 'static>(value: T) -> RwSignal<T> {
     new_rw_signal(value)
 }
 
-/// [`create_signal`] without the bounds a public signal promises its readers:
-/// for a value the crate holds in a signal and never hands out by copy.
+/// [`create_signal`] without `Clone`: for a value the crate holds in a signal
+/// and never hands out by copy.
 pub(crate) fn new_rw_signal<T: 'static>(value: T) -> RwSignal<T> {
     let id = create_signal_value(value);
     // Safe even inside effect callbacks: the runtime borrow is never held
@@ -580,7 +595,6 @@ pub(crate) fn new_rw_signal<T: 'static>(value: T) -> RwSignal<T> {
 
 /// Create a read-only signal from a static value.
 ///
-/// Unlike `create_signal`, this only requires `Clone` (no `PartialEq` or `Send`).
 /// The returned `Signal<T>` is `Copy` and can be freely passed into closures.
 /// It cannot be written to — there is no `set()` or `writer()`.
 ///
@@ -607,8 +621,6 @@ pub fn create_stored<T: Clone + 'static>(value: T) -> Signal<T> {
 /// The closure is called on each `.get()` — there is no caching. The closure's
 /// internal signal reads register dependencies directly with the calling
 /// widget/effect, so there is no double-tracking.
-///
-/// Only requires `T: Clone` (no `PartialEq` or `Send`).
 ///
 /// # Example
 ///
