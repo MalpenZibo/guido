@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use guido::prelude::*;
@@ -19,11 +20,19 @@ const NAMESPACE: &str = "org.freedesktop.appearance";
 /// The portal: what `ReadAll` answers, and nothing else.
 struct Settings {
     appearance: HashMap<String, OwnedVariant>,
+    /// When given, `ReadAll` answers only once this is notified.
+    held: Option<Arc<tokio::sync::Notify>>,
 }
 
 #[interface(name = "org.freedesktop.portal.Settings")]
 impl Settings {
-    fn read_all(&self, _namespaces: Vec<String>) -> HashMap<String, HashMap<String, OwnedVariant>> {
+    async fn read_all(
+        &self,
+        _namespaces: Vec<String>,
+    ) -> HashMap<String, HashMap<String, OwnedVariant>> {
+        if let Some(held) = &self.held {
+            held.notified().await;
+        }
         let copy = self
             .appearance
             .iter()
@@ -85,6 +94,7 @@ fn settings(values: &[(&str, Variant<'static>)]) -> Settings {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), OwnedVariant::try_from(v.clone()).unwrap()))
             .collect(),
+        held: None,
     }
 }
 
@@ -212,4 +222,60 @@ fn a_test_says_what_the_desktop_prefers() {
         ColorScheme::Light
     );
     assert_eq!(runs.get(), before + 1, "one change, one run");
+}
+
+#[test]
+fn the_first_answer_is_there_before_the_first_frame() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let _portal = Portal::serve(&mut app, settings(&[("color-scheme", Variant::U32(1))]));
+    app.wait_for_appearance(Duration::from_secs(5));
+    assert_eq!(
+        appearance().get_untracked().color_scheme,
+        ColorScheme::Dark,
+        "the signal agrees before the loop has stepped"
+    );
+}
+
+#[test]
+fn a_portal_that_does_not_answer_in_time_is_read_later() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let held = Arc::new(tokio::sync::Notify::new());
+    let _portal = Portal::serve(
+        &mut app,
+        Settings {
+            held: Some(held.clone()),
+            ..settings(&[("color-scheme", Variant::U32(1))])
+        },
+    );
+    let started = Instant::now();
+    app.wait_for_appearance(Duration::from_millis(100));
+    let read = appearance().get_untracked();
+    assert!(started.elapsed() >= Duration::from_millis(100), "it waited");
+    assert_eq!(read, Appearance::default());
+
+    held.notify_one();
+    wait_for(&mut app, |a| a.color_scheme == ColorScheme::Dark);
+}
+
+#[test]
+fn a_connection_that_fails_is_not_waited_for() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    drop(ours);
+    app.appearance_portal(theirs);
+    let started = Instant::now();
+    app.wait_for_appearance(Duration::from_secs(5));
+    let read = appearance().get_untracked();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "waited {:?} for a connection that had already failed",
+        started.elapsed()
+    );
+    assert_eq!(read, Appearance::default());
 }

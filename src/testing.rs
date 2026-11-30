@@ -560,6 +560,9 @@ pub struct Headless {
     quit_on_last_surface: bool,
     /// What numbers a press, as `InputState` holds one for the seat.
     clicks: crate::platform::clicks::ClickCounter,
+    /// Where the portal given to `appearance_portal` tells its first answer.
+    #[cfg(feature = "appearance")]
+    appearance_answer: Option<std::sync::mpsc::Receiver<crate::appearance::Appearance>>,
 }
 
 /// One device for the whole test binary.
@@ -599,6 +602,8 @@ impl Headless {
             layout_roots: rustc_hash::FxHashMap::default(),
             quit_on_last_surface: true,
             clicks: Default::default(),
+            #[cfg(feature = "appearance")]
+            appearance_answer: None,
         })
     }
 
@@ -653,7 +658,18 @@ impl Headless {
     pub fn appearance_portal(&mut self, stream: std::os::unix::net::UnixStream) {
         use crate::appearance::portal;
         assert!(portal::start_peer(), "appearance() is listening already");
-        portal::listen(zbus::connection::Builder::unix_stream(stream).p2p().build());
+        self.appearance_answer = Some(portal::listen(
+            zbus::connection::Builder::unix_stream(stream).p2p().build(),
+        ));
+    }
+
+    /// Wait for the first answer of the portal given to
+    /// [`appearance_portal`](Self::appearance_portal), for `timeout` at most,
+    /// as `App::run` does before its first frame under
+    /// [`App::appearance_timeout`](crate::App::appearance_timeout).
+    #[cfg(feature = "appearance")]
+    pub fn wait_for_appearance(&mut self, timeout: std::time::Duration) {
+        crate::appearance::FirstAnswer::new(self.appearance_answer.take(), timeout).wait();
     }
 
     /// Stand where a compositor without subsurfaces stands: a buffer that
