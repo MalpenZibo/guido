@@ -51,6 +51,7 @@
 
 pub mod animation;
 mod app_state;
+pub mod appearance;
 pub mod backdrop;
 mod blur;
 pub mod clock;
@@ -329,6 +330,7 @@ pub mod prelude {
         Animate, Animated, IntoAnimated, Keyframes, Repeat, Segment, SpringConfig, TimingFunction,
         Transition,
     };
+    pub use crate::appearance::{Appearance, ColorScheme, Contrast, appearance};
     pub use crate::backdrop::{BackdropBlur, BackdropSources};
     pub use crate::compositor::{CompositorEffects, compositor_effects};
     pub use crate::keyboard::keyboard_modifiers;

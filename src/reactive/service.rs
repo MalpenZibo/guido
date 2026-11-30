@@ -230,8 +230,11 @@ fn service_runtime() -> tokio::runtime::Handle {
     static HANDLE: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::new();
     HANDLE
         .get_or_init(|| {
+            // Every driver tokio was built with: time for a task's sleeps,
+            // and I/O for one that holds a socket — the desktop portal's,
+            // or the application's own.
             let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
+                .enable_all()
                 .build()
                 .expect("failed to build guido service runtime");
             let handle = runtime.handle().clone();

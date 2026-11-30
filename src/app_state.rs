@@ -168,6 +168,11 @@ pub(crate) struct AppState {
     /// evicts, as the application set it. `None` is
     /// [`DEFAULT_IMAGE_CACHE_BUDGET`](crate::DEFAULT_IMAGE_CACHE_BUDGET).
     pub(crate) image_cache_budget: Cell<Option<usize>>,
+
+    // --- The desktop -------------------------------------------------------
+    /// Whether `appearance()` has started listening to the desktop portal
+    /// (`src/appearance.rs`), so it starts once per `App`.
+    pub(crate) appearance_listening: Cell<bool>,
 }
 
 /// Forget everything this `App` put here, so the next one on this thread
@@ -212,6 +217,7 @@ pub(crate) fn reset() {
             image_decoder,
             image_events,
             image_cache_budget,
+            appearance_listening,
         } = app;
 
         // `take` rather than a value per line: the struct derives `Default`,
@@ -262,5 +268,7 @@ pub(crate) fn reset() {
         decoded_images.take();
         image_decoder.take();
         image_cache_budget.take();
+
+        appearance_listening.take();
     });
 }

@@ -631,6 +631,24 @@ impl Headless {
         self.gpu = crate::renderer::GpuSlot::Absent;
     }
 
+    /// Answer [`appearance`](crate::appearance::appearance) from a Settings
+    /// portal served on the other end of `stream`, rather than the session
+    /// bus's.
+    ///
+    /// # Panics
+    ///
+    /// If `appearance()` was read first: it is listening to the session bus
+    /// already, and both would write.
+    #[cfg(feature = "appearance")]
+    pub fn appearance_portal(&mut self, stream: std::os::unix::net::UnixStream) {
+        use crate::appearance::portal;
+        assert!(
+            portal::start(),
+            "appearance() was read before the portal was given"
+        );
+        portal::listen(zbus::connection::Builder::unix_stream(stream).p2p().build());
+    }
+
     /// Stand where a compositor without subsurfaces stands: a buffer that
     /// would cover only the content covers the whole surface instead.
     pub fn without_subsurfaces(&mut self) {

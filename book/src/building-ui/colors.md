@@ -236,6 +236,53 @@ container().background(move || {
 # }
 ```
 
+## Following the System Theme
+
+Guido ships no palette, so it does not switch one when the desktop goes dark.
+What it does provide is the information: `appearance()` is a signal holding the
+desktop's preference, and it changes when the user changes it. Your palette is
+a memo over that signal:
+
+```rust,no_run
+# extern crate guido;
+use guido::prelude::*;
+
+fn main() {
+    let dark = create_memo(|| appearance().get().color_scheme == ColorScheme::Dark);
+    let background = move || {
+        if dark.get() {
+            Color::rgb(0.08, 0.08, 0.12)
+        } else {
+            Color::rgb(0.96, 0.96, 0.98)
+        }
+    };
+    let accent = move || {
+        appearance()
+            .get()
+            .accent_color
+            .unwrap_or(Color::rgb(0.3, 0.5, 0.8))
+    };
+
+    let _ = container()
+        .background(background)
+        .child(container().background(accent).width(24.0).height(24.0));
+}
+```
+
+The value comes from the XDG desktop portal, the same source GTK, Qt, SDL and
+Flutter read on Linux. An `Appearance` holds four fields:
+
+- `color_scheme`: `Dark`, `Light` or `NoPreference`
+- `accent_color`: the colour the user picked, or `None`
+- `contrast`: `High` or `NoPreference`
+- `reduced_motion`: whether the user asked for less animation
+
+All four stay at their defaults when there is no portal to ask, or when
+guido is built without the `appearance` feature, which is on by default.
+Your palette should therefore treat `NoPreference` as a real answer. Guido
+does not act on `reduced_motion` itself: if you want your animations to
+honour it, read the flag where you choose a transition.
+
 ## Color Tips
 
 ### Dark Theme Palette
