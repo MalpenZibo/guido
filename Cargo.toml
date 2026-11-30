@@ -35,13 +35,13 @@ categories.workspace = true
 keywords.workspace = true
 
 [features]
-default = ["svg", "webp"]
+default = ["svg", "webp", "appearance"]
 render-stats = []
 # The apparatus #264 needs to drive a frame with no compositor: an offscreen
 # render target and the readback that makes one worth drawing into. On by
 # nothing, so a normal build ships no render-to-texture API it did not ask for;
 # in-crate tests get it from `cfg(test)` without the feature at all.
-testing = []
+testing = ["zbus?/p2p"]
 # SVG rendering via resvg (pulls a second text-shaping stack + software
 # rasterizer). Without it, ImageSource::Svg* sources fail to decode with a
 # warning instead of failing to compile.
@@ -49,6 +49,10 @@ svg = ["dep:resvg"]
 # Additional raster decoders beyond the png/jpeg defaults
 webp = ["image/webp"]
 gif = ["image/gif"]
+# The desktop's appearance preference — dark or light, accent colour, contrast,
+# reduced motion — read from the XDG Settings portal over D-Bus. Without it,
+# `appearance()` stays at no preference.
+appearance = ["dep:zbus", "dep:futures-util"]
 
 [dependencies]
 guido-macros = { workspace = true }
@@ -78,6 +82,10 @@ rustc-hash = "2"
 # Fills and strokes a path into triangles; the 1-pixel fringe that anti-aliases
 # them is guido's own, since lyon does none and guido has no MSAA.
 lyon_tessellation = "1.0.23"
+# The XDG Settings portal, for `appearance()`. Its tokio backend runs on the
+# service runtime guido already has, rather than an executor of its own.
+zbus = { version = "6.5", default-features = false, features = ["tokio", "proxy"], optional = true }
+futures-util = { version = "0.3", default-features = false, optional = true }
 
 [dev-dependencies]
 env_logger = "0.11"
@@ -95,6 +103,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # crate builds, with what visiting and rewriting a signature needs.
 syn = { version = "3.0", features = ["full", "visit", "visit-mut"] }
 quote = "1.0"
+# `tests/appearance.rs` serves a fake Settings portal to the listener over a
+# socketpair.
+zbus = { version = "6.5", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
 
 # The scrolling benchmark. `harness = false` because it is a plain binary that
 # plays one scripted gesture and prints a table: criterion times a closure over
