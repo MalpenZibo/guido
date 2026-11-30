@@ -5,6 +5,7 @@
 //! the XDG Settings portal and reported as they are. What an application does
 //! with them is its own — guido ships no palette to switch.
 
+use crate::app_state::with_app_state;
 use crate::reactive::{GlobalSignal, Signal};
 use crate::widgets::Color;
 
@@ -46,6 +47,32 @@ pub struct Appearance {
 
 static APPEARANCE: GlobalSignal<Appearance> = GlobalSignal::new(Appearance::default);
 
+/// Where an `App` stands with the desktop portal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Listener {
+    /// No desktop to ask: a headless app, or a test with no app at all,
+    /// which answers from what its test says rather than from whoever's
+    /// desktop it runs on.
+    #[default]
+    Off,
+    /// A running `App`, whose first read of [`appearance`] starts listening.
+    Armed,
+    /// Listening, to the session bus or to the peer a test gave.
+    #[cfg_attr(not(feature = "appearance"), allow(dead_code))]
+    Started,
+}
+
+/// Let the first read of [`appearance`] ask the desktop: called by `App::run`,
+/// which is the one that has a desktop to ask.
+pub(crate) fn arm() {
+    with_app_state(|app| app.appearance_listener.set(Listener::Armed));
+}
+
+/// Set the appearance an `App` reports, as the portal would.
+pub(crate) fn set_appearance(appearance: Appearance) {
+    APPEARANCE.get().set(appearance);
+}
+
 /// The desktop's appearance preference, updated when the user changes it.
 ///
 /// Read from the `org.freedesktop.appearance` settings of the XDG desktop
@@ -54,7 +81,11 @@ static APPEARANCE: GlobalSignal<Appearance> = GlobalSignal::new(Appearance::defa
 /// there is no session bus, no portal, or no portal backend for a setting —
 /// or when guido is built without the `appearance` feature.
 ///
-/// The first call starts listening; an application that never asks never
+/// Only a running `App` asks the desktop. A `testing::Headless` one reads the
+/// default until its test says otherwise with `Headless::set_appearance`, so
+/// a headless render is the same on every machine.
+///
+/// The first call in a running `App` starts listening; one that never asks never
 /// opens a D-Bus connection. A palette that follows the system is a memo over
 /// this:
 ///
@@ -82,8 +113,8 @@ pub(crate) mod portal {
     use rustc_hash::FxHashMap;
     use zbus::{OwnedVariant, Variant};
 
-    use super::{Appearance, ColorScheme, Contrast};
-    use crate::app_state::with_app_state;
+    use super::with_app_state;
+    use super::{Appearance, ColorScheme, Contrast, Listener};
     use crate::reactive::owner::with_root_owner;
     use crate::reactive::{WriteSignal, create_task};
     use crate::widgets::Color;
@@ -91,9 +122,24 @@ pub(crate) mod portal {
 
     const NAMESPACE: &str = "org.freedesktop.appearance";
 
-    /// Whether this is the first ask, marking it asked.
+    /// Whether the session's listener is to start now: the first ask, in a
+    /// running `App`.
     pub(crate) fn start() -> bool {
-        with_app_state(|app| !app.appearance_listening.replace(true))
+        with_app_state(|app| {
+            let armed = app.appearance_listener.get() == Listener::Armed;
+            if armed {
+                app.appearance_listener.set(Listener::Started);
+            }
+            armed
+        })
+    }
+
+    /// Whether a test's peer may be listened to: nothing is listening yet.
+    #[cfg(feature = "testing")]
+    pub(crate) fn start_peer() -> bool {
+        with_app_state(|app| {
+            app.appearance_listener.replace(Listener::Started) != Listener::Started
+        })
     }
 
     /// Listen to the portal on the connection `connect` makes, for as long as
@@ -208,6 +254,15 @@ pub(crate) mod portal {
     mod tests {
         use super::*;
         use zbus::Structure;
+
+        #[test]
+        fn an_armed_app_starts_listening_once() {
+            assert!(!start(), "nothing has armed it");
+            crate::appearance::arm();
+            assert!(start());
+            assert!(!start(), "it is listening already");
+            crate::app_state::reset();
+        }
 
         fn decoded(key: &str, value: Variant<'_>) -> Appearance {
             let mut appearance = Appearance::default();

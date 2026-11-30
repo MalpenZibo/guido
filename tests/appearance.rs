@@ -106,6 +106,19 @@ fn wait_for(app: &mut Headless, until: impl Fn(&Appearance) -> bool) -> Appearan
     }
 }
 
+/// How many times an effect that reads `appearance()` has run, counted from
+/// a frame after it was made.
+fn count_runs(app: &mut Headless) -> Rc<Cell<u32>> {
+    let runs = Rc::new(Cell::new(0));
+    let counted = runs.clone();
+    create_effect(move || {
+        let _ = appearance().get();
+        counted.set(counted.get() + 1);
+    });
+    app.step();
+    runs
+}
+
 #[test]
 fn the_portal_answers_and_then_says_what_changed() {
     let Some(mut app) = Headless::new_or_skip() else {
@@ -136,13 +149,7 @@ fn the_portal_answers_and_then_says_what_changed() {
         }
     );
 
-    let runs = Rc::new(Cell::new(0));
-    let counted = runs.clone();
-    create_effect(move || {
-        let _ = appearance().get();
-        counted.set(counted.get() + 1);
-    });
-    app.step();
+    let runs = count_runs(&mut app);
     let before = runs.get();
 
     portal.change(NAMESPACE, "color-scheme", Variant::U32(2));
@@ -167,4 +174,42 @@ fn the_portal_answers_and_then_says_what_changed() {
         before + 2,
         "the other namespace changed nothing"
     );
+}
+
+#[test]
+fn a_headless_app_does_not_ask_the_desktop() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    assert_eq!(appearance().get_untracked(), Appearance::default());
+    // Had that read started the session's listener, this would panic: the
+    // portal is refused once one is listening.
+    let _portal = Portal::serve(&mut app, settings(&[("color-scheme", Variant::U32(1))]));
+    wait_for(&mut app, |a| a.color_scheme == ColorScheme::Dark);
+}
+
+#[test]
+fn a_test_says_what_the_desktop_prefers() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    app.set_appearance(Appearance {
+        color_scheme: ColorScheme::Dark,
+        ..Appearance::default()
+    });
+    assert_eq!(appearance().get_untracked().color_scheme, ColorScheme::Dark);
+
+    let runs = count_runs(&mut app);
+    let before = runs.get();
+
+    app.set_appearance(Appearance {
+        color_scheme: ColorScheme::Light,
+        ..Appearance::default()
+    });
+    app.step();
+    assert_eq!(
+        appearance().get_untracked().color_scheme,
+        ColorScheme::Light
+    );
+    assert_eq!(runs.get(), before + 1, "one change, one run");
 }
