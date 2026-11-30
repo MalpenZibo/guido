@@ -69,7 +69,6 @@ pub(crate) fn arm() {
 }
 
 /// Set the appearance an `App` reports, as the portal would.
-#[cfg(feature = "testing")]
 pub(crate) fn set_appearance(appearance: Appearance) {
     APPEARANCE.get().set(appearance);
 }
@@ -86,8 +85,9 @@ pub(crate) fn set_appearance(appearance: Appearance) {
 /// default until its test says otherwise with `Headless::set_appearance`, so
 /// a headless render is the same on every machine.
 ///
-/// The first call in a running `App` starts listening; one that never asks never
-/// opens a D-Bus connection. A palette that follows the system is a memo over
+/// The first call in a running `App` starts listening, or `App::run` does if
+/// [`App::appearance_timeout`](crate::App::appearance_timeout) is set; an
+/// application that does neither never opens a D-Bus connection. A palette that follows the system is a memo over
 /// this:
 ///
 /// ```no_run
@@ -103,9 +103,53 @@ pub fn appearance() -> Signal<Appearance> {
     let signal = APPEARANCE.get();
     #[cfg(feature = "appearance")]
     if portal::start() {
-        portal::listen(zbus::connection::Builder::session().build());
+        portal::listen_to_session();
     }
     signal.read_only()
+}
+
+/// The desktop's first answer, and how long the first frame waits for it:
+/// what `App::appearance_timeout` asks of `App::run`.
+pub(crate) struct FirstAnswer {
+    answer: Option<std::sync::mpsc::Receiver<Appearance>>,
+    until: std::time::Instant,
+}
+
+impl FirstAnswer {
+    /// Start asking the desktop now, so that the answer comes while the rest
+    /// of start-up runs rather than after it.
+    pub(crate) fn ask(timeout: std::time::Duration) -> Self {
+        #[cfg(feature = "appearance")]
+        let answer = portal::start().then(portal::listen_to_session);
+        #[cfg(not(feature = "appearance"))]
+        let answer = None;
+        Self::new(answer, timeout)
+    }
+
+    pub(crate) fn new(
+        answer: Option<std::sync::mpsc::Receiver<Appearance>>,
+        timeout: std::time::Duration,
+    ) -> Self {
+        Self {
+            answer,
+            until: std::time::Instant::now() + timeout,
+        }
+    }
+
+    /// Wait for the answer, until the deadline at most, and put it in the
+    /// signal. A listener that failed has dropped its end, which ends the
+    /// wait at once.
+    pub(crate) fn wait(self) {
+        let left = self
+            .until
+            .saturating_duration_since(std::time::Instant::now());
+        if let Some(first) = self
+            .answer
+            .and_then(|answer| answer.recv_timeout(left).ok())
+        {
+            set_appearance(first);
+        }
+    }
 }
 
 #[cfg(feature = "appearance")]
@@ -120,6 +164,7 @@ pub(crate) mod portal {
     use crate::reactive::{WriteSignal, create_task};
     use crate::widgets::Color;
     use std::future::Future;
+    use std::sync::mpsc::Receiver;
 
     const NAMESPACE: &str = "org.freedesktop.appearance";
 
@@ -143,26 +188,36 @@ pub(crate) mod portal {
         })
     }
 
+    /// Listen to the session bus's portal; where its first answer will be told.
+    pub(crate) fn listen_to_session() -> Receiver<Appearance> {
+        listen(zbus::connection::Builder::session().build())
+    }
+
     /// Listen to the portal on the connection `connect` makes, for as long as
-    /// the application runs.
+    /// the application runs; where its first answer will be told.
     pub(crate) fn listen(
         connect: impl Future<Output = zbus::Result<zbus::Connection>> + Send + 'static,
-    ) {
+    ) -> Receiver<Appearance> {
         let write = super::APPEARANCE.get().writer();
+        // Dropped unsent if the listener fails first, which is how a waiter
+        // learns not to wait.
+        let (first, answer) = std::sync::mpsc::sync_channel(1);
         // The root's, not the caller's: a widget that asks first would
         // otherwise take the listener with it when it goes.
         with_root_owner(|| {
             create_task(move |_| async move {
-                if let Err(e) = run(connect, write).await {
+                if let Err(e) = run(connect, write, first).await {
                     log::info!("no appearance preference from the desktop portal: {e}");
                 }
             })
         });
+        answer
     }
 
     async fn run(
         connect: impl Future<Output = zbus::Result<zbus::Connection>>,
         write: WriteSignal<Appearance>,
+        first: std::sync::mpsc::SyncSender<Appearance>,
     ) -> zbus::Result<()> {
         let connection = connect.await?;
         let settings = zbus::Proxy::new(
@@ -184,6 +239,8 @@ pub(crate) mod portal {
             decode(&mut appearance, key, value);
         }
         write.set(appearance);
+        let _ = first.send(appearance);
+        drop(first);
         while let Some(message) = changes.next().await {
             let body = message.body();
             let Ok((_, key, value)) = body.deserialize::<(&str, &str, Variant<'_>)>() else {

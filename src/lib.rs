@@ -2753,6 +2753,8 @@ pub struct App {
     root_owner_id: Option<OwnerId>,
     /// Whether closing the last surface ends [`run`](Self::run).
     quit_on_last_surface: bool,
+    /// How long the first frame waits for the desktop's appearance.
+    appearance_timeout: Option<std::time::Duration>,
 }
 
 impl App {
@@ -2763,6 +2765,7 @@ impl App {
             layout_roots: rustc_hash::FxHashMap::default(),
             root_owner_id: None,
             quit_on_last_surface: true,
+            appearance_timeout: None,
         }
     }
 
@@ -2828,6 +2831,41 @@ impl App {
     /// ```
     pub fn quit_on_last_surface(mut self, quit: bool) -> Self {
         self.quit_on_last_surface = quit;
+        self
+    }
+
+    /// Hold the first frame until the desktop has said what appearance it
+    /// prefers, for `timeout` at most.
+    ///
+    /// For an application whose first frame has to be right already — a lock
+    /// screen, a greeter — where drawing [`appearance`]'s default and changing
+    /// a moment later would flash. Off by default: everything else should draw
+    /// at once and follow the answer when it lands.
+    ///
+    /// The desktop is asked as `run` begins, so the wait overlaps connecting
+    /// to the compositor and configuring the surfaces rather than adding to
+    /// them. It ends as soon as the portal answers, or as soon as it is known
+    /// that it will not — no session bus, no portal — and at `timeout` if the
+    /// portal is slow, as one being started on first use can be. Either way
+    /// the first frame reads what [`appearance`] holds then, and the signal
+    /// changes when a late answer lands. Built without the `appearance`
+    /// feature, there is nothing to wait for.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// # use guido::prelude::*;
+    /// # use std::time::Duration;
+    /// # let config = SurfaceConfig::new();
+    /// # let lock_screen = || text("locked");
+    /// App::new()
+    ///     .appearance_timeout(Duration::from_millis(200))
+    ///     .run(|app| {
+    ///         app.add_surface(config, lock_screen);
+    ///     });
+    /// ```
+    pub fn appearance_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.appearance_timeout = Some(timeout);
         self
     }
 
@@ -2945,6 +2983,7 @@ impl App {
         // A running application has a desktop to ask for its appearance; a
         // headless one, which never comes through here, does not.
         appearance::arm();
+        let first_answer = self.appearance_timeout.map(appearance::FirstAnswer::ask);
         setup(&mut self);
 
         if self.surface_definitions.is_empty() {
@@ -2978,6 +3017,12 @@ impl App {
                 log::error!("Wayland dispatch failed during configure: {e}");
                 return ExitReason::Error(platform::PlatformError::ConnectionLost);
             }
+        }
+
+        // The first frame's palette is read as the surfaces below are built,
+        // so the desktop's answer has to be in by then.
+        if let Some(first_answer) = first_answer {
+            first_answer.wait();
         }
 
         let mut gpu = GpuSlot::lazy();

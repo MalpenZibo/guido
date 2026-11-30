@@ -283,6 +283,33 @@ Your palette should therefore treat `NoPreference` as a real answer. Guido
 does not act on `reduced_motion` itself: if you want your animations to
 honour it, read the flag where you choose a transition.
 
+### When the First Frame Has to Be Right
+
+`appearance()` starts at the default and changes when the portal answers,
+usually a moment after the first frame. Most applications never notice. A
+lock screen or a greeter does: it would draw its first frame in the default
+scheme and then flip. `App::appearance_timeout` holds the first frame until
+the desktop has answered, for at most the time you give it:
+
+```rust,no_run
+# extern crate guido;
+use guido::prelude::*;
+use std::time::Duration;
+
+fn main() {
+    App::new()
+        .appearance_timeout(Duration::from_millis(200))
+        .run(|app| {
+            app.add_surface(SurfaceConfig::new(), || text("locked"));
+        });
+}
+```
+
+The desktop is asked as the application starts, so the wait overlaps
+connecting to the compositor rather than adding to it. With no portal to ask,
+nothing waits, and a portal slower than the timeout is followed when it does
+answer.
+
 ## Color Tips
 
 ### Dark Theme Palette
