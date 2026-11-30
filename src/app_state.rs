@@ -170,9 +170,9 @@ pub(crate) struct AppState {
     pub(crate) image_cache_budget: Cell<Option<usize>>,
 
     // --- The desktop -------------------------------------------------------
-    /// Whether `appearance()` has started listening to the desktop portal
-    /// (`src/appearance.rs`), so it starts once per `App`.
-    pub(crate) appearance_listening: Cell<bool>,
+    /// Whether `appearance()` may ask the desktop portal, and whether it has
+    /// (`src/appearance.rs`): armed by `App::run`, started once per `App`.
+    pub(crate) appearance_listener: Cell<crate::appearance::Listener>,
 }
 
 /// Forget everything this `App` put here, so the next one on this thread
@@ -217,7 +217,7 @@ pub(crate) fn reset() {
             image_decoder,
             image_events,
             image_cache_budget,
-            appearance_listening,
+            appearance_listener,
         } = app;
 
         // `take` rather than a value per line: the struct derives `Default`,
@@ -269,6 +269,6 @@ pub(crate) fn reset() {
         image_decoder.take();
         image_cache_budget.take();
 
-        appearance_listening.take();
+        appearance_listener.take();
     });
 }

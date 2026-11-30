@@ -631,21 +631,28 @@ impl Headless {
         self.gpu = crate::renderer::GpuSlot::Absent;
     }
 
+    /// Say what the desktop prefers, as the portal would: an effect that reads
+    /// [`appearance`](crate::appearance::appearance) runs again, as on a
+    /// change.
+    ///
+    /// Until a test calls this or [`appearance_portal`](Self::appearance_portal),
+    /// a headless app reads [`Appearance::default`](crate::appearance::Appearance)
+    /// and asks no desktop, so it reads the same on every machine.
+    pub fn set_appearance(&mut self, appearance: crate::appearance::Appearance) {
+        crate::appearance::set_appearance(appearance);
+    }
+
     /// Answer [`appearance`](crate::appearance::appearance) from a Settings
     /// portal served on the other end of `stream`, rather than the session
     /// bus's.
     ///
     /// # Panics
     ///
-    /// If `appearance()` was read first: it is listening to the session bus
-    /// already, and both would write.
+    /// If `appearance()` is listening already: both would write.
     #[cfg(feature = "appearance")]
     pub fn appearance_portal(&mut self, stream: std::os::unix::net::UnixStream) {
         use crate::appearance::portal;
-        assert!(
-            portal::start(),
-            "appearance() was read before the portal was given"
-        );
+        assert!(portal::start_peer(), "appearance() is listening already");
         portal::listen(zbus::connection::Builder::unix_stream(stream).p2p().build());
     }
 

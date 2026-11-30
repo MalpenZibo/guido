@@ -2942,6 +2942,9 @@ impl App {
 
         // Create root owner scope — all signals/effects created in setup are owned
         self.root_owner_id = Some(reactive::create_root_owner());
+        // A running application has a desktop to ask for its appearance; a
+        // headless one, which never comes through here, does not.
+        appearance::arm();
         setup(&mut self);
 
         if self.surface_definitions.is_empty() {
