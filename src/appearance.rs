@@ -69,6 +69,7 @@ pub(crate) fn arm() {
 }
 
 /// Set the appearance an `App` reports, as the portal would.
+#[cfg(feature = "testing")]
 pub(crate) fn set_appearance(appearance: Appearance) {
     APPEARANCE.get().set(appearance);
 }
