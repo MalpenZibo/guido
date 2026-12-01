@@ -162,6 +162,7 @@ fn main() {
                                                         .corners(6.0)
                                                         .when_hovered(|s| s.lighter(0.05))
                                                         .when_pressed(|s| s.ripple())
+                                                        .on_click(move || println!("{item}"))
                                                         .child(
                                                             text(item)
                                                                 .color(Color::rgb(0.8, 0.8, 0.9)),
@@ -319,6 +320,7 @@ fn main() {
                                                             .corners(8.0)
                                                             .when_hovered(|s| s.lighter(0.1))
                                                             .when_pressed(|s| s.ripple())
+                                                            .on_click(|| println!("icon"))
                                                             .layout(Flex::column().center())
                                                             .child(
                                                                 container()

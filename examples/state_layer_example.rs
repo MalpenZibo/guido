@@ -137,6 +137,7 @@ fn create_ripple_button() -> Container {
         .corners(8.0)
         .when_hovered(|s| s.lighter(0.1))
         .when_pressed(|s| s.ripple())
+        .on_click(|| println!("Default ripple"))
         .child(text("Default ripple").color(Color::rgb(0.9, 0.9, 0.95)))
 }
 
@@ -148,6 +149,7 @@ fn create_colored_ripple_button() -> Container {
         .corners(8.0)
         .when_hovered(|s| s.lighter(0.1))
         .when_pressed(|s| s.ripple_with_color(Color::rgba(1.0, 0.8, 0.0, 0.4)))
+        .on_click(|| println!("Yellow ripple"))
         .child(text("Yellow ripple").color(Color::WHITE))
 }
 
@@ -159,6 +161,7 @@ fn create_ripple_with_scale_button() -> Container {
         .corners(8.0)
         .when_hovered(|s| s.lighter(0.1))
         .when_pressed(|s| s.ripple().scale(0.98))
+        .on_click(|| println!("Ripple + scale"))
         .child(text("Ripple + scale").color(Color::WHITE))
 }
 
@@ -172,5 +175,6 @@ fn create_rotated_ripple_button() -> Container {
         .rotate(5.0)
         .when_hovered(|s| s.lighter(0.1))
         .when_pressed(|s| s.ripple_with_color(Color::rgba(1.0, 1.0, 1.0, 0.5)))
+        .on_click(|| println!("Rotated + translated"))
         .child(text("Rotated + translated").color(Color::WHITE))
 }

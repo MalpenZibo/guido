@@ -235,6 +235,10 @@ pub(super) struct InteractionState {
     pub(super) on_mouse_down: Option<MouseDownCallback>,
     pub(super) on_mouse_down_capture: Option<MouseDownCaptureCallback>,
     pub(super) on_mouse_up: Option<MouseUpCallback>,
+    /// A press the widget that owns this container takes on its behalf and
+    /// hands down for the pressed look — a scrollbar handle's, whose drag
+    /// the scroller runs. Taken there is taken here, so its ripple plays.
+    pub(super) press_taken_by_owner: bool,
     /// Which press of a run the press held now was — its
     /// [`count`](Event::MouseDown::count) — so the release knows whether it
     /// ends a double click.
@@ -309,6 +313,7 @@ impl Default for InteractionState {
             on_mouse_down: None,
             on_mouse_down_capture: None,
             on_mouse_up: None,
+            press_taken_by_owner: false,
             press_count: 0,
             focusable: false,
             flags: create_signal(InteractionFlags::empty()),
@@ -381,7 +386,8 @@ impl InteractionState {
     /// Whether a left press is claimed even without a down handler, so the
     /// matching release reaches what it would run.
     pub(super) fn claims_press(&self) -> bool {
-        self.on_mouse_up.is_some()
+        self.press_taken_by_owner
+            || self.on_mouse_up.is_some()
             || [&self.on_click, &self.on_double_click]
                 .into_iter()
                 .flatten()
@@ -824,6 +830,13 @@ impl Container {
     }
 
     /// Get or create interaction state
+    /// Mark this container's press as taken by the widget that owns it: see
+    /// `InteractionState::press_taken_by_owner`.
+    pub(super) fn press_taken_by_owner(mut self) -> Self {
+        self.interact_mut().press_taken_by_owner = true;
+        self
+    }
+
     fn interact_mut(&mut self) -> &mut InteractionState {
         self.interaction.get_or_insert_with(Box::default)
     }
