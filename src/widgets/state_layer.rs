@@ -128,8 +128,16 @@ pub struct OutlineOverride {
 /// All fields are optional — `None` means use the base value from the
 /// container — and all of them hold signals, so an override tracks whatever it
 /// was given just as the base property does.
+///
+/// A ripple says a press activated something, so only a pressed layer can
+/// declare one; in any other layer there is no `ripple` to call:
+///
+/// ```compile_fail,E0599
+/// # use guido::prelude::*;
+/// container().on_click(|| {}).when_hovered(|s| s.ripple());
+/// ```
 #[derive(Clone, Default)]
-pub struct StateStyle {
+pub struct StateStyle<L = AnyLayer> {
     /// Background color override
     pub background: Option<BackgroundOverride>,
     /// Border override — both halves or neither. A width with no colour and a
@@ -153,8 +161,41 @@ pub struct StateStyle {
     pub background_alpha: Prop<f32>,
     /// Opacity override — the container's own subtree opacity
     pub opacity: Prop<f32>,
-    /// Ripple effect configuration (typically used in a pressed layer)
-    pub ripple: Option<RippleConfig>,
+    /// The ripple a pressed layer plays: set only through `ripple` and its
+    /// siblings, which only [`StateStyle<PressedLayer>`] has.
+    pub(crate) ripple: Option<RippleConfig>,
+    layer: std::marker::PhantomData<L>,
+}
+
+/// The layer a [`StateStyle`] is written for when it is not the pressed one:
+/// hovered, focused, disabled, or a condition the app owns.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AnyLayer;
+
+/// The layer [`when_pressed`](Stateful::when_pressed) writes, which alone can
+/// declare a ripple.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PressedLayer;
+
+/// A pressed layer is stored beside the others, which is where its ripple is
+/// read from.
+impl From<StateStyle<PressedLayer>> for StateStyle {
+    fn from(p: StateStyle<PressedLayer>) -> Self {
+        Self {
+            background: p.background,
+            border: p.border,
+            outline: p.outline,
+            corners: p.corners,
+            translate: p.translate,
+            rotate: p.rotate,
+            scale: p.scale,
+            shadow: p.shadow,
+            background_alpha: p.background_alpha,
+            opacity: p.opacity,
+            ripple: p.ripple,
+            layer: std::marker::PhantomData,
+        }
+    }
 }
 
 /// Which transform components a set of state layers between them override.
@@ -185,7 +226,7 @@ impl Moves {
     }
 }
 
-impl StateStyle {
+impl<L: Default> StateStyle<L> {
     /// Whether this layer moves, turns or resizes what it styles.
     ///
     /// Lives here, beside the fields, because that is where it stays true: a
@@ -419,7 +460,9 @@ impl StateStyle {
         self.opacity = opacity.into_prop();
         self
     }
+}
 
+impl StateStyle<PressedLayer> {
     /// Enable ripple effect with default settings.
     ///
     /// The ripple expands from the click point and fades out when released.
@@ -571,6 +614,11 @@ pub trait Stateful: Sized {
     /// The partial style an override is written in.
     type Style: Default;
 
+    /// The partial style a pressed layer is written in: [`Style`](Self::Style),
+    /// and what only a press can mean — a container's ripple. A widget with
+    /// nothing of the kind writes its pressed layer in its `Style`.
+    type PressedStyle: Default + Into<Self::Style>;
+
     #[doc(hidden)]
     fn push_state_style(&mut self, when: StateWhen, style: Self::Style);
 
@@ -599,8 +647,8 @@ pub trait Stateful: Sized {
     /// A widget with no control above it is never pressed: being pressed means
     /// being activated, and a widget that is its own unit has nothing to
     /// activate.
-    fn when_pressed(mut self, f: impl FnOnce(Self::Style) -> Self::Style) -> Self {
-        self.push_state_style(StateWhen::Pressed, f(Self::Style::default()));
+    fn when_pressed(mut self, f: impl FnOnce(Self::PressedStyle) -> Self::PressedStyle) -> Self {
+        self.push_state_style(StateWhen::Pressed, f(Self::PressedStyle::default()).into());
         self
     }
 

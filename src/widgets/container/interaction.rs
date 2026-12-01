@@ -401,11 +401,11 @@ impl Container {
                     ix.set_flag(InteractionFlags::PRESSED, true);
                     ix.press_count = *count;
 
-                    let has_ripple = ix
-                        .states
-                        .iter()
-                        .any(|(w, s)| matches!(w, StateWhen::Pressed) && s.ripple.is_some());
-                    if has_ripple {
+                    // A ripple says the press activated something, so it
+                    // plays only where the press is taken. Elsewhere the press
+                    // goes on to an ancestor, which ripples for it if it
+                    // takes it.
+                    if ix.takes_press() && ix.ripple_config().is_some() {
                         // The ripple starts under the finger, so it wants the
                         // point as the surface gave it, not the one already
                         // rebased for this container.

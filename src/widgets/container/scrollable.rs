@@ -86,10 +86,13 @@ impl Container {
         };
 
         let handle = Scroll::default_handle();
+        // The scroller takes the handle's press and forwards it, so the
+        // handle's own declared ripple has a press to answer.
         let handle = match &scroll.handle {
             Some(f) => f(handle),
             None => handle,
-        };
+        }
+        .press_taken_by_owner();
 
         // Scale animation for hover expansion (starts at 1.0 = normal size)
         // Custom spring: high stiffness (fast) + low damping (bouncy)

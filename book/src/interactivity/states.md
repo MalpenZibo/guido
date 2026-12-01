@@ -474,6 +474,7 @@ container()
     .border(1.0, Color::rgb(0.5, 0.5, 0.6))
     .when_hovered(|s| s.background(Color::rgba(1.0, 1.0, 1.0, 0.1)))
     .when_pressed(|s| s.ripple())
+    .on_click(|| println!("outlined"))
     .child(container().child(text("Outlined").color(Color::WHITE)))
 # ;
 # }

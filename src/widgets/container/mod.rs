@@ -44,7 +44,7 @@ use super::into_child::{IntoChild, IntoChildren};
 use super::paint_children::{ChildPaintOptions, paint_children};
 use super::scroll::{Scroll, ScrollAxis, ScrollState, ScrollbarMetrics, ScrollbarVisibility};
 use super::state_layer::{
-    Moves, RippleConfig, StateStyle, StateWhen, Stateful, resolve_background,
+    Moves, PressedLayer, RippleConfig, StateStyle, StateWhen, Stateful, resolve_background,
 };
 use super::widget::{
     Color, Event, EventResponse, Key, LayoutHints, Modifiers, MouseButton, Outsets, Padding,
@@ -235,6 +235,10 @@ pub(super) struct InteractionState {
     pub(super) on_mouse_down: Option<MouseDownCallback>,
     pub(super) on_mouse_down_capture: Option<MouseDownCaptureCallback>,
     pub(super) on_mouse_up: Option<MouseUpCallback>,
+    /// A press the widget that owns this container takes on its behalf and
+    /// hands down for the pressed look — a scrollbar handle's, whose drag
+    /// the scroller runs. Taken there is taken here, so its ripple plays.
+    pub(super) press_taken_by_owner: bool,
     /// Which press of a run the press held now was — its
     /// [`count`](Event::MouseDown::count) — so the release knows whether it
     /// ends a double click.
@@ -309,6 +313,7 @@ impl Default for InteractionState {
             on_mouse_down: None,
             on_mouse_down_capture: None,
             on_mouse_up: None,
+            press_taken_by_owner: false,
             press_count: 0,
             focusable: false,
             flags: create_signal(InteractionFlags::empty()),
@@ -378,6 +383,13 @@ impl InteractionState {
         .flatten()
     }
 
+    /// Whether a left press is this container's, which is the press a ripple
+    /// plays for: it runs a down handler on it, claims it, or the widget that
+    /// owns it took the press for it.
+    pub(super) fn takes_press(&self) -> bool {
+        self.press_taken_by_owner || self.on_mouse_down.is_some() || self.claims_press()
+    }
+
     /// Whether a left press is claimed even without a down handler, so the
     /// matching release reaches what it would run.
     pub(super) fn claims_press(&self) -> bool {
@@ -400,11 +412,7 @@ impl InteractionState {
     /// borrow of the whole `InteractionState` would stand in the way of a
     /// borrow of one of its fields.
     pub(super) fn ripple_config(&self) -> Option<RippleConfig> {
-        self.states
-            .iter()
-            .rev()
-            .find(|(when, s)| matches!(when, StateWhen::Pressed) && s.ripple.is_some())
-            .and_then(|(_, s)| s.ripple)
+        self.states.iter().rev().find_map(|(_, s)| s.ripple)
     }
 
     /// This container as the interaction unit it is, which is what resolves its
@@ -821,6 +829,13 @@ impl Container {
 
     pub(super) fn blur_prop(&self) -> Prop<f32> {
         self.layer.as_deref().map_or(Prop::Unset, |t| t.blur)
+    }
+
+    /// Mark this container's press as taken by the widget that owns it: see
+    /// `InteractionState::press_taken_by_owner`.
+    pub(super) fn press_taken_by_owner(mut self) -> Self {
+        self.interact_mut().press_taken_by_owner = true;
+        self
     }
 
     /// Get or create interaction state
@@ -2082,6 +2097,7 @@ impl Container {
 /// belong to.
 impl Stateful for Container {
     type Style = StateStyle;
+    type PressedStyle = StateStyle<PressedLayer>;
 
     fn push_state_style(&mut self, when: StateWhen, style: StateStyle) {
         let moves = style.moves_anything();

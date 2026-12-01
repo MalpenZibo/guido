@@ -3042,7 +3042,7 @@ fn scroll_over_a_button(clicks: RwSignal<u32>, height: f32) -> Container {
 fn pressable(shape: Container, clicks: RwSignal<u32>) -> Container {
     shape
         .background(Color::rgb(0.0, 0.0, 1.0))
-        .when_pressed(|s: StateStyle| s.background(Color::rgb(0.0, 1.0, 0.0)))
+        .when_pressed(|s| s.background(Color::rgb(0.0, 1.0, 0.0)))
         .on_click(move || clicks.update(|c| *c += 1))
 }
 

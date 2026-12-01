@@ -55,6 +55,7 @@ fn main() {
                                     // K=-1 → n=0.5
                                     .when_hovered(|s| s.lighter(0.1))
                                     .when_pressed(|s| s.ripple())
+                                    .on_click(|| println!("Scoop"))
                                     .child(text("Scoop\n(K=-1)").color(Color::WHITE)),
                             ),
                     )
@@ -94,6 +95,7 @@ fn main() {
                                     .border(2.0, Color::rgb(0.3, 0.7, 0.5))
                                     .when_hovered(|s| s.lighter(0.1))
                                     .when_pressed(|s| s.ripple())
+                                    .on_click(|| println!("Scoop with a border"))
                                     .child(text("Scoop\nBorder").color(Color::WHITE)),
                             ),
                     )

@@ -23,6 +23,7 @@ container()
     .corners(8.0)
     .when_hovered(|s| s.lighter(0.1))      // Style when hovered
     .when_pressed(|s| s.ripple())         // Style when pressed
+    .on_click(|| println!("clicked"))
     .child(text("Click me"))
 # ;
 # }

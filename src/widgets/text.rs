@@ -401,6 +401,7 @@ impl Text {
 
 impl Stateful for Text {
     type Style = TextStyle;
+    type PressedStyle = TextStyle;
 
     fn push_state_style(&mut self, when: StateWhen, style: TextStyle) {
         if matches!(when, StateWhen::Hovered) && self.own_hover.is_none() {

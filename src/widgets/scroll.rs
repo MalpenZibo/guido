@@ -270,7 +270,7 @@ impl Scroll {
             .background(Color::rgba(1.0, 1.0, 1.0, 0.3))
             .corners(pill())
             .when_hovered(|s: StateStyle| s.background(Color::rgba(1.0, 1.0, 1.0, 0.5)))
-            .when_pressed(|s: StateStyle| s.background(Color::rgba(1.0, 1.0, 1.0, 0.6)).ripple())
+            .when_pressed(|s| s.background(Color::rgba(1.0, 1.0, 1.0, 0.6)).ripple())
     }
 
     /// Style the track — the groove the handle runs in.

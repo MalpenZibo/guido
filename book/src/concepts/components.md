@@ -44,7 +44,7 @@ pub fn button(label: String) -> impl Widget {
         .background(Color::rgb(0.3, 0.5, 0.8))
         .corners(6.0)
         .when_hovered(|s| s.lighter(0.1))
-        .when_pressed(|s| s.ripple())
+        .when_pressed(|s| s.darker(0.1))
         .child(container().child(text(label).color(Color::WHITE)))
 }
 # fn main() {}
@@ -62,7 +62,7 @@ Use the component with the auto-generated builder:
 #         .background(Color::rgb(0.3, 0.5, 0.8))
 #         .corners(6.0)
 #         .when_hovered(|s| s.lighter(0.1))
-#         .when_pressed(|s| s.ripple())
+#         .when_pressed(|s| s.darker(0.1))
 #         .child(container().child(text(label).color(Color::WHITE)))
 # }
 # fn main() {

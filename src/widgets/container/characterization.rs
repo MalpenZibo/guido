@@ -2339,15 +2339,19 @@ fn ripple_color_of(frame: &Frame) -> Option<Color> {
         })
 }
 
-/// The colour of the first overlay disc, which is the ripple.
+/// The colour of the first overlay disc anywhere in the paint, which is the
+/// ripple.
 fn painted_ripple_color(h: &mut H) -> Option<Color> {
-    h.paint()
-        .overlay_commands
-        .iter()
-        .find_map(|cmd| match &**cmd {
-            DrawCommand::Circle { color, .. } => Some(*color),
-            _ => None,
-        })
+    fn first(node: &RenderNode) -> Option<Color> {
+        node.overlay_commands
+            .iter()
+            .find_map(|cmd| match &**cmd {
+                DrawCommand::Circle { color, .. } => Some(*color),
+                _ => None,
+            })
+            .or_else(|| node.children.iter().find_map(|child| first(child)))
+    }
+    first(&h.paint())
 }
 
 /// A ripple's colour is declared, so a theme switch reaches it.
@@ -2380,7 +2384,7 @@ fn a_ripple_takes_the_colour_it_is_given_now() {
         container()
             .width(100.0)
             .height(100.0)
-            .when_pressed(move |s: StateStyle| s.ripple_with_color(hot))
+            .when_pressed(move |s| s.ripple_with_color(hot))
             .on_click(|| {}),
     );
     h.fit(400.0, 400.0);
@@ -2449,25 +2453,11 @@ fn a_ripple_takes_the_colour_it_is_given_now() {
     );
 }
 
-/// The pressed layer's ripple is the one that paints, even when another layer
-/// declares one too.
-///
-/// `ripple_config` asks for a layer that is *both* `Pressed` and has a ripple.
-/// Loosen that to either and the search — which runs in reverse declaration
-/// order — answers with whichever was declared last, so a hover ripple
-/// declared after a pressed one would take over the press.
-#[test]
-fn a_hover_ripple_does_not_stand_in_for_the_pressed_one() {
-    let mut h = H::new(
-        container()
-            .width(100.0)
-            .height(100.0)
-            .when_pressed(|s: StateStyle| s.ripple_with_color(Color::rgba(1.0, 0.0, 0.0, 0.4)))
-            .when_hovered(|s: StateStyle| s.ripple_with_color(Color::rgba(0.0, 0.0, 1.0, 0.4)))
-            .on_click(|| {}),
-    );
+/// Press the middle of a 100×100 `container`, let one frame go by, and report
+/// the colour of the ripple it painted, if any.
+fn ripple_after_a_press(container: Container) -> Option<Color> {
+    let mut h = H::new(container.width(100.0).height(100.0));
     h.fit(400.0, 400.0);
-
     let t0 = std::time::Instant::now() - std::time::Duration::from_secs(60);
     send_at(&mut h, t0, Event::mouse_down(50.0, 50.0, MouseButton::Left));
     frame_at(
@@ -2476,11 +2466,72 @@ fn a_hover_ripple_does_not_stand_in_for_the_pressed_one() {
         400.0,
         400.0,
     );
+    painted_ripple_color(&mut h)
+}
 
-    let drawn = painted_ripple_color(&mut h).expect("the press starts a ripple");
+/// A ripple says a press activated something, so it plays only where the
+/// press is taken (#991). A container with a pressed ripple and no handler
+/// lets the press go on to its ancestors, and one of them may ripple for it:
+/// this one rippling too would show two activations for one.
+#[test]
+fn a_container_that_takes_no_press_does_not_ripple() {
+    let ripple = Color::rgba(1.0, 0.0, 0.0, 0.4);
+    assert_eq!(
+        ripple_after_a_press(container().when_pressed(move |s| s.ripple_with_color(ripple))),
+        None,
+        "nothing takes the press, so nothing says it did something"
+    );
+}
+
+/// Each handler that takes a press is enough for the ripple: the same test
+/// that decides the press is handled.
+#[test]
+fn each_handler_that_takes_the_press_lets_the_ripple_play() {
+    let ripple = Color::rgba(1.0, 0.0, 0.0, 0.4);
+    let pressable = || container().when_pressed(move |s| s.ripple_with_color(ripple));
+    for (name, taking) in [
+        ("on_click", pressable().on_click(|| {})),
+        ("on_double_click", pressable().on_double_click(|| {})),
+        ("on_mouse_down", pressable().on_mouse_down(|_, _| {})),
+        ("on_mouse_up", pressable().on_mouse_up(|_, _| {})),
+    ] {
+        assert!(
+            ripple_after_a_press(taking).is_some(),
+            "{name} takes the press, so it ripples"
+        );
+    }
+}
+
+/// The scrollbar's handle has no handler of its own: the scroller takes the
+/// press, runs the drag, and hands the handle the press for its pressed look.
+/// Taken by the scroller is still taken, so its ripple plays.
+#[test]
+fn a_scrollbar_handle_still_ripples_on_the_press_its_scroller_takes() {
+    let mut h = H::new(
+        container()
+            .width(100.0)
+            .height(100.0)
+            .scroll(Scroll::vertical().handle(|c: Container| {
+                c.when_pressed(|s| s.ripple_with_color(Color::rgba(1.0, 0.0, 0.0, 0.4)))
+            }))
+            .child(box_of(100.0, 400.0)),
+    );
+    h.fit(100.0, 100.0);
+
+    let t0 = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    // The handle runs down the right edge, from the top.
+    send_at(&mut h, t0, Event::mouse_move(95.0, 10.0));
+    send_at(&mut h, t0, Event::mouse_down(95.0, 10.0, MouseButton::Left));
+    frame_at(
+        &mut h,
+        t0 + std::time::Duration::from_millis(8),
+        100.0,
+        100.0,
+    );
+    let drawn = painted_ripple_color(&mut h);
     assert!(
-        drawn.r > 0.9 && drawn.b < 0.1,
-        "the hover layer's colour reached a press it does not describe: {drawn:?}"
+        drawn.is_some_and(|c| c.r > 0.9 && c.g < 0.1),
+        "the handle's ripple was not drawn: {drawn:?}"
     );
 }
 

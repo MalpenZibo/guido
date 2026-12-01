@@ -14,9 +14,20 @@ container()
     .background(Color::rgb(0.2, 0.2, 0.3))
     .corners(8.0)
     .when_pressed(|s| s.ripple())
+    .on_click(|| println!("pressed"))
 # ;
 # }
 ```
+
+A ripple says that a press activated something, so it plays only on a
+container that takes the press: one with `on_click`, `on_double_click`,
+`on_mouse_down` or `on_mouse_up`. Without any of them the press goes on to the
+container's ancestors, and the one that takes it ripples instead. A design
+system can therefore declare a control's ripple once, and it shows only when the
+application gives the control something to do.
+
+For the same reason only `when_pressed` can declare a ripple: in
+`when_hovered`, `when_focused` or any other layer there is no `ripple` to call.
 
 The default ripple uses a semi-transparent white overlay.
 
@@ -175,6 +186,7 @@ container()
     .rotate(5.0)
     .when_hovered(|s| s.lighter(0.1))
     .when_pressed(|s| s.ripple())
+    .on_click(|| println!("pressed"))
 # ;
 # }
 ```
@@ -192,12 +204,14 @@ Ripples respect different corner styles:
 // Squircle ripple
 container()
     .corners(Corners::squircle(12.0))
-    .when_pressed(|s| s.ripple());
+    .when_pressed(|s| s.ripple())
+    .on_click(|| println!("squircle"));
 
 // Beveled ripple
 container()
     .corners(Corners::bevel(12.0))
     .when_pressed(|s| s.ripple())
+    .on_click(|| println!("bevel"))
 # ;
 # }
 ```

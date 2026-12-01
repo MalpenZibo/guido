@@ -25,6 +25,7 @@ container()
     .corners(8.0)
     .when_hovered(|s| s.lighter(0.1))      // Lighten on hover
     .when_pressed(|s| s.ripple())         // Ripple on press
+    .on_click(|| println!("clicked"))      // ...which only a press taken plays
     .child(text("Click me"))
 ```
 
@@ -290,6 +291,14 @@ the whole feel of the effect. Its final size comes from the container rather
 than the contact point, so every ripple on a button is the same size. Each press
 is its own ripple and they overlap; up to four are alive at a time.
 
+A ripple says the press activated something, so it starts only where the press
+is taken: the container has `on_click`, `on_double_click`, `on_mouse_down` or
+`on_mouse_up`, or its owner took the press for it, as a scroller does for its
+scrollbar's handle. Anywhere else the press goes on to the ancestors (#991). And
+only a pressed layer can declare one: `Stateful::when_pressed` hands its
+closure the widget's `PressedStyle`, which for a container is
+`StateStyle<PressedLayer>`, the one `StateStyle` with `ripple`.
+
 ### Default Ripple
 
 ```rust
@@ -378,7 +387,7 @@ fn create_button(label: &str) -> Container {
 The `StateStyle` struct holds all possible overrides:
 
 ```rust
-pub struct StateStyle {
+pub struct StateStyle<L = AnyLayer> {
     pub background: Option<BackgroundOverride>,
     /// Both halves or neither — half a border is no border.
     pub border: Option<BorderOverride>,
@@ -391,7 +400,10 @@ pub struct StateStyle {
     pub shadow: Option<Box<Prop<Shadows>>>,
     pub background_alpha: Prop<f32>,
     pub opacity: Prop<f32>,
-    pub ripple: Option<RippleConfig>,
+    /// Set only through `ripple` and its siblings, which only
+    /// `StateStyle<PressedLayer>` — what `when_pressed` hands its closure — has.
+    pub(crate) ripple: Option<RippleConfig>,
+    layer: PhantomData<L>,
 }
 ```
 
