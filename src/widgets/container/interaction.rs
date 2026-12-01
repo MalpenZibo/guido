@@ -402,15 +402,10 @@ impl Container {
                     ix.press_count = *count;
 
                     // A ripple says the press activated something, so it
-                    // plays only where the press is taken — the test that
-                    // answers `Handled` below. Elsewhere the press goes on to
-                    // an ancestor, which ripples for it if it takes it.
-                    let takes_press = ix.on_mouse_down.is_some() || ix.claims_press();
-                    let has_ripple = ix
-                        .states
-                        .iter()
-                        .any(|(w, s)| matches!(w, StateWhen::Pressed) && s.ripple.is_some());
-                    if takes_press && has_ripple {
+                    // plays only where the press is taken. Elsewhere the press
+                    // goes on to an ancestor, which ripples for it if it
+                    // takes it.
+                    if ix.takes_press() && ix.ripple_config().is_some() {
                         // The ripple starts under the finger, so it wants the
                         // point as the surface gave it, not the one already
                         // rebased for this container.

@@ -343,6 +343,7 @@ impl Image {
 
 impl Stateful for Image {
     type Style = ImageStyle;
+    type PressedStyle = ImageStyle;
 
     fn push_state_style(&mut self, when: StateWhen, style: ImageStyle) {
         let extras = self.extras.get_or_insert_with(Box::default);

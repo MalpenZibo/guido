@@ -1752,6 +1752,7 @@ fn mutates(key: &Key, ctrl: bool) -> bool {
 
 impl<C: Content> Stateful for TextInput<C> {
     type Style = TextStyle;
+    type PressedStyle = TextStyle;
 
     fn push_state_style(&mut self, when: StateWhen, style: TextStyle) {
         self.states.push((when, style));
