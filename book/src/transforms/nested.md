@@ -153,6 +153,7 @@ fn nested_transforms_demo() -> impl Widget {
                         .scale(0.9)
                         .when_hovered(|s| s.lighter(0.1))
                         .when_pressed(|s| s.ripple())
+                        .on_click(|| println!("scaled child"))
                         .layout(Flex::column().center())
                         .child(
                             container().child(text("Child (scaled 0.9)").font_size(10.0).color(Color::WHITE))

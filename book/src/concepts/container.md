@@ -172,6 +172,7 @@ container()
     .background(Color::rgb(0.2, 0.2, 0.3))
     .when_hovered(|s| s.lighter(0.1))
     .when_pressed(|s| s.ripple())
+    .on_click(|| println!("pressed"))
 # ;
 # }
 ```

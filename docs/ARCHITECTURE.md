@@ -942,6 +942,7 @@ container()
     .background(base_color)
     .when_hovered(|s| s.lighter(0.1))     // Override on hover
     .when_pressed(|s| s.ripple())        // Override on press
+    .on_click(on_click)                  // A ripple plays on a press taken
 ```
 
 See [STATE_LAYER.md](./STATE_LAYER.md) for full documentation.

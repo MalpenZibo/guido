@@ -16,6 +16,7 @@ container()
     .background(Color::rgb(0.2, 0.2, 0.3))
     .when_hovered(|s| s.lighter(0.1))      // Lighten on hover
     .when_pressed(|s| s.ripple())         // Ripple on press
+    .on_click(|| println!("pressed"))      // ...which a click is
 # ;
 # }
 ```
