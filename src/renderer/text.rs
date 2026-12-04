@@ -134,6 +134,7 @@ fn shape_entry(font_system: &mut FontSystem, entry: &TextEntry, scale_factor: f3
         entry.fit,
         scale_factor,
     )
+    .0
 }
 
 /// Shape `text` at `font_size` physical pixels, in the width `fit` says it was
@@ -165,6 +166,8 @@ fn shape_entry(font_system: &mut FontSystem, entry: &TextEntry, scale_factor: f3
 /// the next one, so a line whose glyphs are taller than the line box neither
 /// loses the last line kept nor lets the first one cut back in. That height is
 /// the whole of an unmarked cut; a marked one is finished by [`cut_to_lines`].
+/// Answered beside the buffer is whether either cut anything — a line dropped,
+/// or the end of one marked — which only the measurer reads.
 ///
 /// The letter spacing is resolved here too, for the same reason: logical
 /// pixels, taken to physical ones by `scale` like an absolute line height, and
@@ -191,7 +194,7 @@ pub(super) fn shape(
     frame: (Option<f32>, Option<f32>),
     fit: Option<LineFit>,
     scale: f32,
-) -> Buffer {
+) -> (Buffer, bool) {
     let px = crate::renderer::text_measurer::shapeable_size(font_size);
     let weight = drawn_weight(font_weight);
     let declared = match line_height {
@@ -227,10 +230,30 @@ pub(super) fn shape(
     }
     buffer.set_text(text, &attrs, Shaping::Advanced, cosmic_align(align));
     buffer.shape_until_scroll(font_system, true);
-    if let (Some(lines), Some(mark)) = (lines, fit.and_then(|fit| ellipsize(fit.overflow))) {
-        cut_to_lines(font_system, &mut buffer, lines, mark);
-    }
-    buffer
+    let cut = match (lines, fit.and_then(|fit| ellipsize(fit.overflow))) {
+        (Some(lines), Some(mark)) => cut_to_lines(font_system, &mut buffer, lines, mark),
+        (Some(lines), None) => runs_past(&buffer, lines),
+        (None, _) => false,
+    };
+    (buffer, cut)
+}
+
+/// Whether a buffer holds more than `max_lines` lines across all its
+/// paragraphs: what a limit with no mark drops, which the buffer's height
+/// already keeps from being drawn.
+///
+/// Read off the layout shaping did, without laying out any more: shaping
+/// stops at the height, so a paragraph past it has no layout, and it would
+/// have had at least one line.
+fn runs_past(buffer: &Buffer, max_lines: usize) -> bool {
+    let mut lines = 0;
+    buffer.lines.iter().any(|line| match line.layout_opt() {
+        Some(layout) => {
+            lines += layout.len();
+            lines > max_lines
+        }
+        None => true,
+    })
 }
 
 /// The weight a declared one is drawn at: the default is the normal weight.
@@ -450,14 +473,16 @@ fn ellipsize(overflow: TextOverflow) -> Option<Ellipsize> {
 /// box is marked the same way wherever it is: it is one line already.
 ///
 /// `mark` is what the cut line is marked with, as [`ellipsize`] gave it.
+/// Answers whether it marked one.
 fn cut_to_lines(
     font_system: &mut FontSystem,
     buffer: &mut Buffer,
     max_lines: usize,
     mark: Ellipsize,
-) {
+) -> bool {
     let width = buffer.size().0.unwrap_or(f32::INFINITY);
     let mut remaining = max_lines;
+    let mut cut = false;
     let mut i = 0;
     while i < buffer.lines.len() {
         let layout = buffer.line_layout(font_system, i).unwrap_or_default();
@@ -474,7 +499,7 @@ fn cut_to_lines(
 
         if !(more_inside || more_after || too_wide) {
             if ends_here {
-                return;
+                return cut;
             }
             remaining -= count;
             i += 1;
@@ -520,12 +545,14 @@ fn cut_to_lines(
             tab,
             hinting,
         );
+        cut = true;
         if ends_here {
-            return;
+            return cut;
         }
         remaining -= kept;
         i += 1;
     }
+    cut
 }
 
 pub struct TextRenderState {
@@ -1536,7 +1563,8 @@ mod a_wrapped_text_keeps_its_measured_lines {
                 (None, None),
                 Some(fit),
                 1.0,
-            );
+            )
+            .0;
             let widest = measured.layout_runs().map(|r| r.line_w).fold(0.0, f32::max);
             let height: f32 = measured.layout_runs().map(|r| r.line_height).sum();
             assert!(
@@ -1672,7 +1700,8 @@ mod an_aligned_cut_is_the_measured_cut {
             (width, Some(1000.0)),
             Some(fit),
             scale,
-        );
+        )
+        .0;
         let offset = width.map_or(0.0, |width| paint_offset(&buffer, width, align));
         buffer
             .layout_runs()
@@ -1702,7 +1731,8 @@ mod an_aligned_cut_is_the_measured_cut {
             (None, None),
             None,
             1.0,
-        );
+        )
+        .0;
         buffer.layout_runs().next().unwrap().glyphs[0].glyph_id
     }
 
@@ -1815,6 +1845,7 @@ fn an_absolute_line_height_is_scaled_with_the_text() {
             None,
             scale,
         )
+        .0
         .metrics()
         .line_height
     };
@@ -1858,7 +1889,8 @@ fn a_missing_weight_is_the_nearest_one_of_the_same_family() {
             (None, None),
             None,
             1.0,
-        );
+        )
+        .0;
         buffer
             .layout_runs()
             .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_id))
@@ -1912,7 +1944,8 @@ fn a_variable_face_is_shaped_at_the_weight_asked_of_it() {
         (None, None),
         None,
         1.0,
-    );
+    )
+    .0;
     let weights: Vec<u16> = buffer
         .layout_runs()
         .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_weight.0))
@@ -1997,7 +2030,8 @@ fn an_italic_is_the_family_s_italic_face_or_a_shear_of_its_upright_one() {
             (None, None),
             None,
             1.0,
-        );
+        )
+        .0;
         let glyph = buffer.layout_runs().next().expect("a line").glyphs[0].clone();
         let face = font_system.db().face(glyph.font_id).expect("a face");
         (
@@ -2049,7 +2083,8 @@ fn a_named_family_without_a_space_is_measured_in_itself() {
         (None, None),
         None,
         1.0,
-    );
+    )
+    .0;
     let width: f32 = buffer.layout_runs().map(|run| run.line_w).sum();
     assert!(
         (width - 4.0 * 1.5 * 14.0).abs() < 0.01,

@@ -323,7 +323,8 @@ impl TextMaskRenderer {
             (Some(spec.box_width), Some(spec.buffer_height)),
             spec.fit,
             spec.density,
-        );
+        )
+        .0;
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Text Mask"),
