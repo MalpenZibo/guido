@@ -628,7 +628,7 @@ impl Headless {
     /// `App::run` does, rather than the one every application in a test
     /// binary shares and nothing lets go of.
     pub fn own_gpu(&mut self) {
-        self.gpu = crate::renderer::GpuSlot::lazy();
+        self.gpu = crate::renderer::GpuSlot::lazy(crate::renderer::GpuMemory::default());
     }
 
     /// Stand where a machine without a usable Vulkan adapter stands.

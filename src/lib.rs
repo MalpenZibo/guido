@@ -3025,7 +3025,7 @@ impl App {
             first_answer.wait();
         }
 
-        let mut gpu = GpuSlot::lazy();
+        let mut gpu = GpuSlot::lazy(renderer::GpuMemory::default());
 
         // Create surface manager and runtime entries for each surface
         let mut surface_manager = SurfaceManager::new();
@@ -4722,11 +4722,12 @@ mod what_the_loop_waits_for {
         let closed = Instant::now();
         let slot = GpuSlot::Lazy {
             gpu: Some(gpu),
+            memory: renderer::GpuMemory::default(),
             idle_since: Some(closed),
         };
         assert_eq!(wake_deadline(&slot), Some(closed + renderer::GPU_GRACE));
         assert_eq!(
-            wake_deadline(&GpuSlot::lazy()),
+            wake_deadline(&GpuSlot::lazy(renderer::GpuMemory::default())),
             None,
             "nothing held, nothing to wake for"
         );
