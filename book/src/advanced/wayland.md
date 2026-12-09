@@ -899,12 +899,12 @@ fullscreen overlay:
 # fn menu_widget() -> Container { container() }
 # fn main() {
 # let bar_id = SurfaceId::next();
-# let button_ref = create_widget_ref();
+# let button_ref = create_untracked_widget_ref();
 let popup = spawn_popup(
     bar_id,
     PopupConfig::new()                         // sizes to its content
         .width(250)                            // ...or pin an axis
-        .anchor_rect(button_ref.rect().get())  // parent surface coords
+        .anchor_widget(button_ref)             // where the button is drawn
         .anchor(PopupAnchor::Bottom)           // attach point on the rect
         .gravity(PopupGravity::Bottom)         // growth direction
         .grab(),                               // dismiss on outside click
@@ -913,6 +913,15 @@ let popup = spawn_popup(
 # ;
 # }
 ```
+
+`anchor_widget` anchors to where the widget is drawn when the popup is
+made — scrolled and transformed as it is then — and is taken from the
+tree by the loop that makes the popup, so the ref needs no bounds of its
+own: make it with `create_untracked_widget_ref()` and keeping it costs
+nothing a frame (see [Widget Ref](widget-ref.md#a-ref-that-only-names-its-widget)).
+`.anchor_rect(rect)` anchors to a rectangle in the parent surface's
+coordinates instead, and is what a popup falls back to when the widget is
+not laid out on the parent surface.
 
 A popup sizes to its content on both axes unless `.width(n)` or
 `.height(n)` pins one: measured before it is created, as a

@@ -56,6 +56,8 @@ struct RecordedSurface {
     /// `conflicting_grab_popups` cannot be answered without it, and a recorder
     /// that throws it away leaves that path with no sensor at all.
     grab: bool,
+    /// The rectangle a popup was anchored to when it was made.
+    anchor_rect: Option<crate::widgets::Rect>,
     /// What a popup sized to its content on some axis pins when it is
     /// measured, or `None` for a surface whose size is its own.
     content_pins: Option<(Option<u32>, Option<u32>)>,
@@ -420,6 +422,7 @@ impl Platform for Recorder {
             RecordedSurface {
                 parent: Some(parent),
                 grab: config.grab,
+                anchor_rect: Some(config.anchor_rect),
                 content_pins: config.content_pins(),
                 width: size.0,
                 height: size.1,
@@ -976,6 +979,12 @@ impl Headless {
     /// blur hands it over again, and it is the platform that drops the repeat.
     pub fn blur_regions_asked(&self, id: SurfaceId) -> &[Vec<Rect>] {
         &self.host.get(id).blur_regions
+    }
+
+    /// The rectangle a popup was anchored to when it was made, in its parent
+    /// surface's coordinates.
+    pub fn popup_anchor_rect(&self, id: SurfaceId) -> Option<Rect> {
+        self.host.get(id).anchor_rect
     }
 
     /// Every size a content-sized popup asked to be repositioned to, oldest
@@ -2389,6 +2398,31 @@ mod what_a_frame_asks_of_its_refs {
             return;
         };
         assert_eq!(two, one + 1, "the second ref adds only itself");
+    }
+
+    /// A popup anchored to a widget drawn with a transform reads where it is
+    /// as the refs do: as a snapshot, not as a read the debug build reports.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_popup_anchored_to_a_moved_widget_reads_it_as_a_snapshot() {
+        let button = create_untracked_widget_ref();
+        let shift = create_signal(Translate::new(10.0, 0.0));
+        let Some((app, _)) = surface(move || {
+            scrolled(
+                0,
+                container().height(40.0).translate(shift).widget_ref(button),
+            )
+        }) else {
+            return;
+        };
+        let widget = button.widget().expect("laid out");
+        let parent = app.tree.surface_root_of(widget).expect("on a surface");
+        let mut config = crate::surface::PopupConfig::new().anchor_widget(button);
+
+        let before = crate::reactive::diagnostics::report_count();
+        config.resolve_anchor(&app.tree, parent);
+        assert_eq!(crate::reactive::diagnostics::report_count(), before);
+        assert_eq!(config.anchor_rect.x, 10.0, "where it is drawn");
     }
 
     /// A ref kept only to name its widget is never asked where it is, and

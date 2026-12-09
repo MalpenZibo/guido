@@ -1040,6 +1040,10 @@ pub struct PopupConfig {
     pub height: SurfaceExtent,
     /// Rectangle the popup anchors to, in parent surface coordinates.
     pub anchor_rect: Rect,
+    /// The widget the popup anchors to, where it is drawn when the popup is
+    /// made; [`anchor_rect`](Self::anchor_rect) when it is not on the parent
+    /// surface.
+    pub anchor_widget: Option<crate::widget_ref::WidgetRef>,
     /// Which point of the anchor rect to attach to.
     pub anchor: PopupAnchor,
     /// Which direction the popup grows.
@@ -1068,6 +1072,7 @@ impl PopupConfig {
             width: SurfaceExtent::Content,
             height: SurfaceExtent::Content,
             anchor_rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+            anchor_widget: None,
             anchor: PopupAnchor::Bottom,
             gravity: PopupGravity::Bottom,
             offset: (0, 0),
@@ -1106,6 +1111,43 @@ impl PopupConfig {
     pub fn anchor_rect(mut self, rect: Rect) -> Self {
         self.anchor_rect = rect;
         self
+    }
+
+    /// Anchor the popup to a widget: to where it is drawn on the parent
+    /// surface when the popup is made, scrolled and transformed as it is
+    /// then. Taken from the tree by the loop that makes the popup, so the
+    /// ref needs no bounds of its own — make it
+    /// [`untracked`](crate::widget_ref::create_untracked_widget_ref) and no frame
+    /// pays for it.
+    ///
+    /// A widget that is not laid out on the parent surface, or a ref attached
+    /// to nothing, leaves [`anchor_rect`](Self::anchor_rect) in charge.
+    pub fn anchor_widget(mut self, widget: crate::widget_ref::WidgetRef) -> Self {
+        self.anchor_widget = Some(widget);
+        self
+    }
+
+    /// Put where [`anchor_widget`](Self::anchor_widget) is drawn on the
+    /// surface rooted at `parent` in [`anchor_rect`](Self::anchor_rect).
+    pub(crate) fn resolve_anchor(
+        &mut self,
+        tree: &crate::tree::Tree,
+        parent: crate::tree::WidgetId,
+    ) {
+        let Some(widget) = self.anchor_widget.and_then(|anchor| anchor.widget()) else {
+            return;
+        };
+        if tree.surface_root_of(widget) != Some(parent) {
+            log::warn!("A popup's anchor widget is not on its parent surface");
+            return;
+        }
+        // Read as the refs read it: where it is now, subscribing to nothing.
+        let drawn = crate::reactive::diagnostics::snapshot_zone(|| {
+            tree.get_surface_relative_bounds(widget)
+        });
+        if let Some(drawn) = drawn {
+            self.anchor_rect = drawn;
+        }
     }
 
     /// Set which point of the anchor rect the popup attaches to.

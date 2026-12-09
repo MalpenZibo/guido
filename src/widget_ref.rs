@@ -172,7 +172,8 @@ pub fn create_widget_ref() -> WidgetRef {
 /// A `WidgetRef` whose bounds are never kept: [`rect`](WidgetRef::rect) and
 /// [`layout_rect`](WidgetRef::layout_rect) are not brought up to date, and no
 /// frame asks where its widget is. What a ref that only names a widget
-/// wants — [`focus`](WidgetRef::focus) — for nothing a frame.
+/// wants — [`PopupConfig::anchor_widget`](crate::surface::PopupConfig::anchor_widget),
+/// [`focus`](WidgetRef::focus) — for nothing a frame.
 ///
 /// Made untracked rather than turned so: a ref is `Copy`, and a tracked copy
 /// of one the registry holds untracked would read bounds nobody keeps.
