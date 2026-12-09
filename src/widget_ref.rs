@@ -185,14 +185,16 @@ pub(crate) fn register_widget_ref(id: WidgetId, widget_ref: WidgetRef) {
 /// Called once per surface on every frame that reaches layout, whether or not
 /// anything was laid out — a scroll or a transform's animation frame moves a
 /// widget without a layout. Only the widgets a ref points at, and their
-/// ancestors, are asked where they are; a rect that did not move writes
-/// nothing, because a signal set to the value it holds notifies nobody.
+/// ancestors, are asked where they are, each once however many refs are below
+/// it; a rect that did not move writes nothing, because a signal set to the
+/// value it holds notifies nobody.
 ///
 /// The placements are read as a snapshot: no reactive scope is open here, and
 /// none is wanted.
 pub(crate) fn update_widget_refs(tree: &Tree) {
     crate::reactive::diagnostics::snapshot_zone(|| {
         with_app_state(|app| {
+            let mut placed = tree.ref_placements();
             app.widget_refs.borrow_mut().retain(|&id, widget_ref| {
                 // A ref's signals belong to the scope that created it — a popup's
                 // widget tree, a dynamic child — and this registry outlives every
@@ -209,9 +211,14 @@ pub(crate) fn update_widget_refs(tree: &Tree) {
                     return false;
                 }
                 let attached = widget_ref.widget();
-                if let Some((drawn, laid_out)) = tree.surface_relative_boxes(id) {
-                    widget_ref.signal.set(drawn);
-                    widget_ref.laid_out.set(laid_out);
+                let present = tree
+                    .surface_relative_boxes_in(id, &mut placed)
+                    .map(|(drawn, laid_out)| {
+                        widget_ref.signal.set(drawn);
+                        widget_ref.laid_out.set(laid_out);
+                    })
+                    .is_some();
+                if present {
                     true
                 } else {
                     // Widget removed from tree — drop registry entry, and stop

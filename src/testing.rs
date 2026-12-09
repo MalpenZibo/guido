@@ -2236,3 +2236,75 @@ mod the_device_it_holds {
         ));
     }
 }
+
+#[cfg(test)]
+mod what_a_frame_asks_of_its_refs {
+    use super::*;
+    use crate::layout::Flex;
+    use crate::widget_ref::{WidgetRef, create_widget_ref};
+    use crate::widgets::{Container, Scroll, ScrollSource, container};
+
+    /// `inner` at the bottom of `depth` plain containers, in a 200x200
+    /// scroller over 400 of content.
+    fn scrolled(depth: usize, inner: Container) -> Container {
+        let deep = (0..depth).fold(inner, |widget, _| container().child(widget));
+        container()
+            .width(200.0)
+            .height(200.0)
+            .scroll(Scroll::vertical())
+            .child(
+                container()
+                    .layout(Flex::column())
+                    .child(container().height(100.0))
+                    .child(deep)
+                    .child(container().height(300.0)),
+            )
+    }
+
+    fn surface(view: impl Fn() -> Container + 'static) -> Option<(Headless, SurfaceId)> {
+        let mut app = Headless::new_or_skip()?;
+        let id = app.surface(SurfaceConfig::new().width(200).height(200), view);
+        app.configure(id, 200, 200, 1.0);
+        app.step();
+        Some((app, id))
+    }
+
+    fn scroll_by(app: &mut Headless, id: SurfaceId, dy: f32) {
+        let now = Instant::now();
+        app.event_at(id, Event::mouse_enter(100.0, 100.0), now);
+        app.event_at(
+            id,
+            Event::scroll(100.0, 100.0, 0.0, dy, ScrollSource::Wheel),
+            now,
+        );
+        app.step();
+    }
+
+    fn asked(app: &Headless) -> usize {
+        app.tree.take_placements_asked()
+    }
+
+    /// Two refs side by side share every ancestor but their own: a frame asks
+    /// each of those once, not once for each ref below it.
+    #[test]
+    fn refs_that_share_their_ancestors_ask_each_once() {
+        let asked_for = |refs: usize| {
+            let handles: Vec<WidgetRef> = (0..refs).map(|_| create_widget_ref()).collect();
+            let (mut app, id) = surface(move || {
+                let column = handles
+                    .iter()
+                    .fold(container().layout(Flex::column()), |column, &handle| {
+                        column.child(container().height(20.0).widget_ref(handle))
+                    });
+                scrolled(10, column)
+            })?;
+            asked(&app);
+            scroll_by(&mut app, id, 30.0);
+            Some(asked(&app))
+        };
+        let (Some(one), Some(two)) = (asked_for(1), asked_for(2)) else {
+            return;
+        };
+        assert_eq!(two, one + 1, "the second ref adds only itself");
+    }
+}

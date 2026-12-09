@@ -464,6 +464,28 @@ impl CachedLayout {
     }
 }
 
+/// Where a widget stands on its surface, as a `WidgetRef` reports it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OnSurface {
+    /// From the widget's own coordinates to the surface's: every transform
+    /// and scroll above it, and its own transform.
+    drawn: Transform,
+    /// Where its laid-out box starts on the surface: the scrolls above it,
+    /// without the transforms.
+    laid_out: (f32, f32),
+    /// How far it scrolls its children.
+    scroll: (f32, f32),
+}
+
+impl OnSurface {
+    /// Above a surface's root: nothing moved, nothing scrolled.
+    const ROOT: Self = Self {
+        drawn: Transform::IDENTITY,
+        laid_out: (0.0, 0.0),
+        scroll: (0.0, 0.0),
+    };
+}
+
 /// Publish how far `widget` paints outside its own box, inside *its* own
 /// Paint scope.
 ///
@@ -902,6 +924,13 @@ pub struct Tree {
     cursor_under_the_point: Prop<CursorIcon>,
     /// Who the pointer still owes an event to. See [`PointerRecord`].
     pointer: PointerRecord,
+    /// Where each widget the last pass over the refs asked about stands.
+    /// Emptied at the start of each pass, which keeps its room.
+    ref_placements: std::cell::RefCell<rustc_hash::FxHashMap<WidgetId, OnSurface>>,
+    /// How many widgets have been asked where they are drawn for a
+    /// `WidgetRef`, for a test to see which frames ask and how many.
+    #[cfg(test)]
+    placements_asked: std::cell::Cell<usize>,
     /// The `on_hover` calls the event being dispatched owes. Empty outside a
     /// dispatch.
     hover_changes: Vec<HoverChange>,
@@ -982,6 +1011,9 @@ impl Tree {
             drag_claimed_by_a_scroller: false,
             cursor_under_the_point: Prop::Unset,
             pointer: PointerRecord::default(),
+            ref_placements: std::cell::RefCell::default(),
+            #[cfg(test)]
+            placements_asked: std::cell::Cell::new(0),
             hover_changes: Vec::new(),
             pointer_moves: Vec::new(),
             key_listeners: Vec::new(),
@@ -3131,6 +3163,23 @@ impl Tree {
     // Surface-relative position
     // -------------------------------------------------------------------------
 
+    /// The map a pass over the refs keeps where it placed each widget in,
+    /// emptied for the pass.
+    pub(crate) fn ref_placements(
+        &self,
+    ) -> std::cell::RefMut<'_, rustc_hash::FxHashMap<WidgetId, OnSurface>> {
+        let mut placed = self.ref_placements.borrow_mut();
+        placed.clear();
+        placed
+    }
+
+    /// How many widgets have been asked where they are drawn for a
+    /// `WidgetRef` since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_placements_asked(&self) -> usize {
+        self.placements_asked.replace(0)
+    }
+
     /// Where a widget is drawn, relative to its surface: the box it was laid
     /// out in, carried by the scroll offset of every container it is in and by
     /// every transform on the way down, its own included. Under a rotation that
@@ -3157,37 +3206,64 @@ impl Tree {
     /// [`WidgetRef::layout_rect`](crate::widget_ref::WidgetRef::layout_rect)
     /// reports. One walk for both, so the two cannot disagree about scroll.
     pub(crate) fn surface_relative_boxes(&self, id: WidgetId) -> Option<(Rect, Rect)> {
-        let placement_of = |id: WidgetId| self.with_widget(id, |widget| widget.placement(self, id));
+        self.surface_relative_boxes_in(id, &mut rustc_hash::FxHashMap::default())
+    }
+
+    /// [`surface_relative_boxes`](Self::surface_relative_boxes), with the
+    /// ancestors already placed on this pass kept in `placed`: a list's rows
+    /// share every ancestor above the list, and those are asked once for all
+    /// of them rather than once for each.
+    pub(crate) fn surface_relative_boxes_in(
+        &self,
+        id: WidgetId,
+        placed: &mut rustc_hash::FxHashMap<WidgetId, OnSurface>,
+    ) -> Option<(Rect, Rect)> {
         let size = self.cached_size(id)?;
-        let mut current = id;
-        let mut placement = placement_of(id)?;
-        // From the widget's own coordinates to those of the one `current` is
-        // laid out in, built up one ancestor at a time — with the transforms,
-        // and without them.
-        let mut placed = Transform::IDENTITY;
-        let mut laid_out = (0.0f32, 0.0f32);
-        loop {
-            let (x, y) = self.get_origin(current)?;
-            let parent = self.get_parent(current);
-            let above = match parent {
-                Some(parent) => Some(placement_of(parent)?),
-                None => None,
-            };
-            let scroll = above.map_or((0.0, 0.0), |above| above.scroll);
-            placed = Transform::translate(x - scroll.0, y - scroll.1)
-                .then(&placement.own)
-                .then(&placed);
-            laid_out = (laid_out.0 + x - scroll.0, laid_out.1 + y - scroll.1);
-            match (parent, above) {
-                (Some(parent), Some(above)) => (current, placement) = (parent, above),
-                _ => break,
-            }
-        }
+        let here = self.on_surface(id, placed)?;
         let own = Rect::new(0.0, 0.0, size.width, size.height);
         Some((
-            placed.map_rect(own),
-            Rect::new(laid_out.0, laid_out.1, size.width, size.height),
+            here.drawn.map_rect(own),
+            Rect::new(here.laid_out.0, here.laid_out.1, size.width, size.height),
         ))
+    }
+
+    /// Where `id` stands on its surface, from where its parent stands: up to
+    /// the nearest ancestor `placed` already holds, or the root, and down
+    /// again, keeping each one on the way.
+    fn on_surface(
+        &self,
+        id: WidgetId,
+        placed: &mut rustc_hash::FxHashMap<WidgetId, OnSurface>,
+    ) -> Option<OnSurface> {
+        let mut unplaced: SmallVec<[WidgetId; 16]> = SmallVec::new();
+        let mut above = None;
+        let mut current = Some(id);
+        while let Some(widget) = current {
+            if let Some(&known) = placed.get(&widget) {
+                above = Some(known);
+                break;
+            }
+            unplaced.push(widget);
+            current = self.get_parent(widget);
+        }
+        for &widget in unplaced.iter().rev() {
+            #[cfg(test)]
+            self.placements_asked.set(self.placements_asked.get() + 1);
+            let placement = self.with_widget(widget, |w| w.placement(self, widget))?;
+            let (x, y) = self.get_origin(widget)?;
+            let parent = above.unwrap_or(OnSurface::ROOT);
+            let (x, y) = (x - parent.scroll.0, y - parent.scroll.1);
+            let here = OnSurface {
+                drawn: parent
+                    .drawn
+                    .then(&Transform::translate(x, y).then(&placement.own)),
+                laid_out: (parent.laid_out.0 + x, parent.laid_out.1 + y),
+                scroll: placement.scroll,
+            };
+            placed.insert(widget, here);
+            above = Some(here);
+        }
+        above
     }
 
     /// Walk to the surface root, returning it together with the widget's
