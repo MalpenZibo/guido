@@ -180,7 +180,22 @@ impl Layout for ZStack {
             if hints.fill_width && hints.fill_height && !measure_followers {
                 continue;
             }
-            let Some(child_size) = ctx.layout_child(child_id, loose) else {
+            // A child that follows on an axis is placed in pass 2, once the
+            // stack's size is known, so here it is read — unless this pass
+            // last placed it where the stack first offers it, the guess being
+            // that it will be again. Pass 2 finds it placed when it is, and
+            // lays out nothing. One never placed is read: a follower is more
+            // often given the stack's size than what the stack was offered.
+            let follows = hints.fill_width || hints.fill_height;
+            let tree = ctx.tree_ref();
+            let child_size = if follows
+                && (tree.left_its_first_offer(child_id) || tree.placed_under(child_id).is_none())
+            {
+                ctx.measure_child(child_id, loose)
+            } else {
+                ctx.layout_child(child_id, loose)
+            };
+            let Some(child_size) = child_size else {
                 continue;
             };
             // Laid out all the same, so it hears its visibility change; but
@@ -211,24 +226,28 @@ impl Layout for ZStack {
         );
         let size = constraints.constrain(stack);
 
-        // Pass 2: followers resolve against the stack size — tight on the axes
-        // they fill, loose on the axes they lead.
+        // Pass 2: followers are placed against the stack size — tight on the
+        // axes they fill, loose on the axes they lead.
         for (i, &child_id) in children.iter().enumerate() {
             let hints = self.hints[i];
             if !hints.fill_width && !hints.fill_height {
                 continue;
             }
-            // A child that leads one axis was already laid out in pass 1.
-            // Only a change on the axis it follows can alter its layout: on
-            // the axis it leads, the max shrinks at most down to the size it
-            // reported, which cannot change a layout that already fit.
+            // A child that leads one axis was read in pass 1 at what the
+            // stack was offered. Only a change on the axis it follows can
+            // alter its layout: on the axis it leads, the max shrinks at most
+            // down to the size it reported, which cannot change a layout that
+            // already fit. So unless that changed it is placed as it was read.
             let leads_an_axis = !hints.fill_width || !hints.fill_height;
             let followed_size_changed = (hints.fill_width && size.width != constraints.max_width)
                 || (hints.fill_height && size.height != constraints.max_height);
-            if leads_an_axis && !followed_size_changed {
-                continue;
-            }
-            ctx.layout_child(child_id, Constraints::following(hints, size, size));
+            let placed_under = if leads_an_axis && !followed_size_changed {
+                loose
+            } else {
+                Constraints::following(hints, size, size)
+            };
+            ctx.tree().note_first_offer(child_id, loose, placed_under);
+            ctx.layout_child(child_id, placed_under);
         }
 
         // A follower was laid out at the stack's size on the axes it fills,
@@ -861,5 +880,71 @@ mod tests {
         );
         assert_eq!(tree.cached_size(id), Some(Size::new(0.0, 0.0)));
         assert_eq!(child_size(&tree, id, 0), Size::new(300.0, 200.0));
+    }
+
+    /// A child that fills one axis and leads the other is placed once: at the
+    /// size the stack takes from its leaders, not first at what it was
+    /// offered and then again.
+    #[test]
+    fn a_follower_that_leads_an_axis_is_placed_once() {
+        use crate::layout::counted::counted;
+        let (inside, counts) = counted(10.0, 10.0, 30.0);
+        let mut tree = Tree::new();
+        let root = tree.register(Box::new(
+            container()
+                .layout(ZStack::new())
+                .child(container().width(40.0).height(20.0))
+                .child(container().width(fill()).child(inside)),
+        ));
+        tree.with_widget_mut(root, |w, id, t| w.register_children(t, id));
+        let frame = |tree: &mut Tree| {
+            crate::jobs::pump_and_layout(tree, root, Constraints::new(0.0, 0.0, 400.0, 400.0))
+        };
+        frame(&mut tree);
+
+        let follower = tree.get_children(root)[1];
+        let bounds = tree
+            .get_surface_relative_bounds(follower)
+            .expect("laid out");
+        assert_eq!((bounds.width, bounds.height), (40.0, 30.0));
+        assert_eq!(counts.placed.get(), 1, "placed once");
+
+        counts.reset();
+        tree.mark_needs_layout(root);
+        frame(&mut tree);
+        assert_eq!(
+            counts.ran.get(),
+            0,
+            "laid out again, unchanged, it is not run"
+        );
+    }
+
+    /// A follower whose stack is offered a width that changes every frame,
+    /// and takes all of it, is laid out once a frame, as it was before the
+    /// stack read its followers: what it was offered last frame is not this
+    /// frame's offer, but it was placed at that offer all the same.
+    #[test]
+    fn a_follower_of_a_stack_whose_offer_moves_is_laid_out_once_a_frame() {
+        use crate::layout::counted::counted;
+        let (inside, counts) = counted(10.0, 10.0, 30.0);
+        let mut tree = Tree::new();
+        let root = tree.register(Box::new(
+            container()
+                .layout(ZStack::new())
+                .child(container().width(40.0).height(20.0))
+                .child(container().width(fill()).child(inside)),
+        ));
+        tree.with_widget_mut(root, |w, id, t| w.register_children(t, id));
+        for (frame, width) in [400.0, 390.0, 380.0, 370.0].into_iter().enumerate() {
+            counts.reset();
+            crate::jobs::pump_and_layout(
+                &mut tree,
+                root,
+                Constraints::new(width, 0.0, width, 400.0),
+            );
+            if frame > 0 {
+                assert_eq!(counts.ran.get(), 1, "laid out once at {width}");
+            }
+        }
     }
 }
