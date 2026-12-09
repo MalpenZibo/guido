@@ -165,6 +165,18 @@ struct Slot {
     /// nothing below the widget it skipped is run by a layout at all (#839).
     /// `None` after a run for a size alone, which placed nothing that stands.
     placed_by: Option<LayoutPass>,
+    /// Whether each pass last placed it with something other than what its
+    /// parent first offered it — a row that took room from it, or stretched
+    /// it — by pass: the guess its parent makes about this pass, and so
+    /// whether it reads the widget before it decides or places it at once.
+    /// See [`Tree::left_its_first_offer`].
+    ///
+    /// Kept here and not by the parent, because what decides it is the
+    /// widget and the pass, not where it stands among its siblings nor what
+    /// it is offered: a box in flight is measured where it heads and laid
+    /// out where it is, and a row can fit its children in one and not in the
+    /// other, frame after frame.
+    left_first_offer: [bool; 2],
     /// Which of the entries it last answered from, run or skipped: what
     /// its parent reads the least it can be from.
     answered: Option<Kept>,
@@ -1174,6 +1186,7 @@ impl Tree {
             measured: None,
             sized: None,
             placed_by: None,
+            left_first_offer: [false; 2],
             answered: None,
             measured_in: 0,
             cached_size: None,
@@ -3418,6 +3431,39 @@ impl Tree {
         }
     }
 
+    /// Whether the running pass last placed this widget with something other
+    /// than what its parent first offered it, as
+    /// [`note_first_offer`](Self::note_first_offer) said.
+    ///
+    /// A parent that may still change what it offers a child — a row that
+    /// can take room from it, or stretch it — guesses from this: a child it
+    /// left where it first offered it is placed there at once, and placed
+    /// again if the guess is wrong; one it moved is read with
+    /// [`LayoutCtx::measure_child`] and placed once the parent has decided.
+    /// So a child in flight is laid out once a frame as long as its parent
+    /// leaves it alone, and once a pass is placed once.
+    pub(crate) fn left_its_first_offer(&self, id: WidgetId) -> bool {
+        self.get_dense_index(id)
+            .is_some_and(|index| self.dense[index].left_first_offer[self.pass.index()])
+    }
+
+    /// Say the running pass placed `id` with `placed`, having first offered
+    /// it `first`. Nothing under a read, which places nothing.
+    pub(crate) fn note_first_offer(
+        &mut self,
+        id: WidgetId,
+        first: Constraints,
+        placed: Constraints,
+    ) {
+        if self.sizing {
+            return;
+        }
+        let pass = self.pass.index();
+        if let Some(index) = self.get_dense_index(id) {
+            self.dense[index].left_first_offer[pass] = first != placed;
+        }
+    }
+
     /// The constraints this widget was last placed under, by whichever pass
     /// placed it — `None` for one no pass has laid out, or whose last run was
     /// for its size alone. See `Slot::placed_by`.
@@ -3672,11 +3718,15 @@ mod tests {
     /// both on every frame, stopped having each answer evict the other; and
     /// to 280, for the pointer to the answers a layout reads a size alone from
     /// (#927) — boxed, since a whole entry beside the two would have been 48
-    /// bytes on every widget for the few that are read before they are placed.
+    /// bytes on every widget for the few that are read before they are placed;
+    /// and to 288, for whether each pass last left a widget where its parent
+    /// first offered it (#994) — two bits, which is what a parent guesses
+    /// from whether to read a child or place it at once, with no padding left
+    /// to absorb them.
     #[test]
     fn a_slot_is_no_larger_than_its_cache_entries_leave_it() {
         assert!(
-            size_of::<Slot>() <= 280,
+            size_of::<Slot>() <= 288,
             "a slot is {} bytes",
             size_of::<Slot>()
         );

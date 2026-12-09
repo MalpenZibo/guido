@@ -731,6 +731,22 @@ Taffy keeps several measures a node for the same reason. Flutter keeps a box's
 dry layouts apart from its layout in the same way; a measure would not do,
 since it reads where an animation is going.
 
+A `Flex` places each child once a pass, with what its line finally offers it,
+and a `ZStack` a child that follows the stack's size on one axis once, at that
+size. Everything a widget decides while it is placed — damage, a slide, a size
+that follows its content, a signal it writes — is decided once, and a child
+placed twice under different constraints, which evicted itself, is not run
+twice whenever its parent is. A child the line may still move — take room
+from, or stretch — is read first and placed once the line has decided. Which
+ones it may move is guessed from what the same pass did last time, which the
+tree keeps on the child (`Tree::left_its_first_offer`): a child that pass left
+at its first offer is placed at once, so one in flight is laid out once a
+frame as it always was, however its parent's own offer moves. Kept per pass,
+because a box in flight is measured where it heads and laid out where it is,
+and a row can fit its children in one and not in the other. A wrong guess, on
+the pass a row starts taking room from a child, places that child twice; from
+the next pass on it is read (#994).
+
 ### Widgets written outside the crate
 
 The trait is implementable from anywhere, and a leaf needs only `layout` and
