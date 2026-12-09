@@ -28,9 +28,9 @@
 //!
 //! Every control notices its own state independently: a list row is hovered
 //! because the pointer is inside the row, or on a button nested in it, even
-//! one drawn hanging past the row's edge. What the nested control changes is only *who a
-//! descendant asks* — the label inside the button asks the button, not the
-//! row. The other reading, where a nested control blocks the outer one, would
+//! one drawn hanging past the row's edge. What the nested control changes is
+//! only *who a descendant asks* — the label inside the button asks the button,
+//! not the row. The other reading, where a nested control blocks the outer one, would
 //! switch the row's highlight off while the pointer is plainly still on it.
 
 use crate::reactive::focus::focus_path;
