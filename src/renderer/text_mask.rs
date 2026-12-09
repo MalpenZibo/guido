@@ -220,6 +220,7 @@ impl Shaper {
             }
         }
         queue.submit(std::iter::once(encoder.finish()));
+        render_stats::record_submit();
         self.atlas.trim();
         true
     }

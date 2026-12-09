@@ -718,6 +718,7 @@ impl Renderer {
         self.backdrop.finish();
 
         self.queue.submit(std::iter::once(encoder.finish()));
+        crate::render_stats::record_submit();
         self.layer_textures.end_frame(frame.surface);
         self.text_quad_renderer.end_frame(frame.surface);
     }
