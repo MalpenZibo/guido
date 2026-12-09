@@ -72,8 +72,8 @@ fn main() {
 
 | `GpuMemory` | blocks | for |
 | --- | --- | --- |
-| `Compact` | 8 MB, never larger | what guido is mostly for: a bar, a panel, a popup, running all day |
-| `Balanced` (the default) | 8 MB, growing to 64 MB | an app that keeps many large textures alive at once |
+| `Compact` (the default) | 8 MB, never larger | what guido is mostly for: a bar, a panel, a popup, running all day |
+| `Balanced` | 8 MB, growing to 64 MB | an app that keeps many large textures alive at once |
 | `Fast` | 128 MB, growing to 256 MB | wgpu's own default; for an app that draws large images and does not count its memory |
 | `Blocks(range)` | the first block's size and the largest, held to 4–256 MB | an app that has measured its own |
 

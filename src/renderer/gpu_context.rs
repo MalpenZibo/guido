@@ -26,13 +26,13 @@ pub enum GpuMemory {
     /// application that draws large textures and does not count its memory.
     Fast,
     /// Blocks of 8 MB, growing to 64 MB as more is needed.
-    #[default]
     Balanced,
     /// Blocks of 8 MB that do not grow: the least memory held for nothing,
     /// for a few microseconds more on a frame that allocates. What guido is
     /// mostly for — a bar, a panel, a popup — holds a few small textures for
     /// as long as it runs, and with blocks that grow those keep 64 MB each
     /// reserved after the larger ones beside them have gone.
+    #[default]
     Compact,
     /// Blocks of this many bytes: the first block's size, and the most one
     /// grows to. wgpu holds both to between 4 MB and 256 MB, and so does
@@ -559,6 +559,7 @@ mod tests {
         );
         assert_reserves_at_most(&gpu, 16 * MB);
     }
+
     /// `MemoryHints` cannot be compared, so what it says of itself is.
     fn shown(hints: &wgpu::MemoryHints) -> String {
         format!("{hints:?}")
@@ -607,9 +608,9 @@ mod tests {
 
     /// What `Compact` is for: a small texture that outlives larger ones —
     /// a glyph atlas beside a panel's layers — keeps a block of its own size
-    /// reserved, not one grown to hold all of them. With `Balanced` this
-    /// device reserves 36 MB.
-    fn keeps_a_small_block_behind_a_small_texture(gpu: &GpuContext) {
+    /// reserved, not one grown to hold all of them. What is still reserved
+    /// once the larger ones have gone.
+    fn reserved_behind_a_small_texture(gpu: &GpuContext) -> u64 {
         let texture = |side| offscreen_texture(&gpu.device, side, side);
         // Forty layers of 1 MB, and an atlas made after them.
         let layers: Vec<_> = (0..40).map(|_| texture(512)).collect();
@@ -618,23 +619,46 @@ mod tests {
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("the device answers");
-        assert_reserves_at_most(gpu, 16 * MB);
+        gpu.device
+            .generate_allocator_report()
+            .expect("Vulkan sub-allocates, so there is a report")
+            .total_reserved_bytes
+    }
+
+    /// An application that says nothing has the device a bar wants: one
+    /// that does not keep 64 MB reserved behind a glyph atlas.
+    #[test]
+    fn a_device_nobody_chose_for_keeps_a_small_block() {
+        let Some(gpu) = crate::or_skip(GpuContext::try_new()) else {
+            return;
+        };
+        let reserved = reserved_behind_a_small_texture(&gpu);
+        assert!(reserved <= 16 * MB, "{} MB reserved", reserved >> 20);
     }
 
     /// The loop lets its device go when no surface has needed it for a while
     /// and makes another when one does: each reserves as it was asked to.
+    /// Asked for what is not the default, so a slot that forgot what it was
+    /// asked would be seen to.
     #[test]
     fn every_device_a_slot_makes_reserves_as_asked() {
-        let mut slot = GpuSlot::lazy(GpuMemory::Compact);
+        let grown = |gpu: &GpuContext| {
+            let reserved = reserved_behind_a_small_texture(gpu);
+            assert!(
+                reserved > 16 * MB,
+                "{} MB reserved: blocks that grow keep a grown one",
+                reserved >> 20
+            );
+        };
+        let mut slot = GpuSlot::lazy(GpuMemory::Balanced);
         let Some(first) = crate::or_skip(slot.get()) else {
             return;
         };
-        keeps_a_small_block_behind_a_small_texture(first);
+        grown(first);
 
         let closed = std::time::Instant::now();
         assert!(!slot.release_if_idle(closed), "the grace starts");
         assert!(slot.release_if_idle(closed + GPU_GRACE), "and ends");
-        let again = slot.get().expect("an adapter that answered answers again");
-        keeps_a_small_block_behind_a_small_texture(again);
+        grown(slot.get().expect("an adapter that answered answers again"));
     }
 }
