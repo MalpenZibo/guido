@@ -56,6 +56,25 @@ pub struct Control {
     enabled: Prop<bool>,
 }
 
+/// What the tree keeps of a control on the widget that declares it: all of
+/// it but the widget, which is the one it is kept on.
+#[derive(Clone, Copy)]
+pub(crate) struct Declared {
+    flags: RwSignal<InteractionFlags>,
+    enabled: Prop<bool>,
+}
+
+impl Declared {
+    /// The control `widget` declared with this.
+    pub(crate) fn of(self, widget: WidgetId) -> Control {
+        Control {
+            id: widget,
+            flags: self.flags,
+            enabled: self.enabled,
+        }
+    }
+}
+
 impl Control {
     pub(crate) fn new(
         id: WidgetId,
@@ -63,6 +82,14 @@ impl Control {
         enabled: Prop<bool>,
     ) -> Self {
         Self { id, flags, enabled }
+    }
+
+    /// What the tree keeps of it on [`widget`](Self::widget).
+    pub(crate) fn declared(self) -> Declared {
+        Declared {
+            flags: self.flags,
+            enabled: self.enabled,
+        }
     }
 
     /// The container that declared the boundary.

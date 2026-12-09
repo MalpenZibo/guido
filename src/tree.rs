@@ -195,8 +195,9 @@ struct Slot {
     /// Cached paint output from last frame
     cached_paint: Option<std::rc::Rc<crate::renderer::RenderNode>>,
     /// The interaction unit this node declares, if it is one. Descendants walk
-    /// up to the nearest, and resolve hover, press and focus from it.
-    control: Option<crate::widgets::Control>,
+    /// up to the nearest, and resolve hover, press and focus from it. Without
+    /// the control's widget, which is this one.
+    control: Option<crate::widgets::control::Declared>,
     /// Distance from this widget's top edge to the baseline of its first line
     /// of text, if it has one. Reported by leaves during layout and read by a
     /// parent aligning on `CrossAlignment::Baseline`.
@@ -1590,7 +1591,8 @@ impl Tree {
     /// declarations beside it.
     pub(crate) fn set_control(&mut self, id: WidgetId, control: Option<crate::widgets::Control>) {
         if let Some(idx) = self.get_dense_index(id) {
-            self.dense[idx].control = control;
+            debug_assert!(control.is_none_or(|control| control.widget() == id));
+            self.dense[idx].control = control.map(crate::widgets::Control::declared);
         }
     }
 
@@ -1604,8 +1606,8 @@ impl Tree {
         let mut cursor = Some(id);
         while let Some(node) = cursor {
             let idx = self.get_dense_index(node)?;
-            if let Some(control) = self.dense[idx].control {
-                return Some(control);
+            if let Some(declared) = self.dense[idx].control {
+                return Some(declared.of(node));
             }
             cursor = self.dense[idx].parent;
         }
@@ -3719,14 +3721,15 @@ mod tests {
     /// to 280, for the pointer to the answers a layout reads a size alone from
     /// (#927) — boxed, since a whole entry beside the two would have been 48
     /// bytes on every widget for the few that are read before they are placed;
-    /// and to 288, for whether each pass last left a widget where its parent
-    /// first offered it (#994) — two bits, which is what a parent guesses
-    /// from whether to read a child or place it at once, with no padding left
-    /// to absorb them.
+    /// and two bits a pass for whether it last left a widget where its parent
+    /// first offered it (#994), which is what a parent guesses from whether
+    /// to read a child or place it at once, found no padding left to absorb
+    /// them: the control the slot keeps stopped holding its widget's id,
+    /// which is always the slot's own, to make the room.
     #[test]
     fn a_slot_is_no_larger_than_its_cache_entries_leave_it() {
         assert!(
-            size_of::<Slot>() <= 288,
+            size_of::<Slot>() <= 280,
             "a slot is {} bytes",
             size_of::<Slot>()
         );
