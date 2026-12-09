@@ -18,7 +18,8 @@ pub(crate) const GPU_GRACE: std::time::Duration = std::time::Duration::from_secs
 /// held for nothing. On an integrated GPU what a block reserves is system
 /// RAM, and the process's RSS does not show it.
 ///
-/// Every surface shares one device.
+/// Set once, with [`App::gpu_memory`](crate::App::gpu_memory): every surface
+/// shares one device.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum GpuMemory {
     /// Blocks of 128 MB, growing to 256 MB — wgpu's own default. For an

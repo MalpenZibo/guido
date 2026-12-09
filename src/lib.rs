@@ -160,6 +160,7 @@ pub use guido_macros::SignalFields;
 /// # }
 /// ```
 pub use guido_macros::component;
+pub use renderer::GpuMemory;
 pub use secret::Secret;
 
 /// The README's samples, compiled as doc tests so its quick start cannot go
@@ -369,9 +370,9 @@ pub mod prelude {
         Widget, arc, container, image, keyed, password_input, text, text_input,
     };
     pub use crate::{
-        App, ExitReason, FontFamilyInfo, Secret, SignalFields, component, default_font_family,
-        font_families, load_font, quit_app, restart_app, set_default_font_family,
-        set_image_cache_budget,
+        App, ExitReason, FontFamilyInfo, GpuMemory, Secret, SignalFields, component,
+        default_font_family, font_families, load_font, quit_app, restart_app,
+        set_default_font_family, set_image_cache_budget,
     };
 }
 
@@ -2755,6 +2756,8 @@ pub struct App {
     quit_on_last_surface: bool,
     /// How long the first frame waits for the desktop's appearance.
     appearance_timeout: Option<std::time::Duration>,
+    /// How the GPU device reserves its memory.
+    gpu_memory: GpuMemory,
 }
 
 impl App {
@@ -2766,6 +2769,7 @@ impl App {
             root_owner_id: None,
             quit_on_last_surface: true,
             appearance_timeout: None,
+            gpu_memory: GpuMemory::default(),
         }
     }
 
@@ -2867,6 +2871,33 @@ impl App {
     pub fn appearance_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.appearance_timeout = Some(timeout);
         self
+    }
+
+    /// How the GPU device reserves memory for textures and buffers; see
+    /// [`GpuMemory`]. Every surface shares the one device, made when the
+    /// first surface needs it and again after an idle spell has let it go,
+    /// and it is asked for this each time.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// # use guido::prelude::*;
+    /// # let config = SurfaceConfig::new();
+    /// # let gallery = || text("photos");
+    /// App::new()
+    ///     .gpu_memory(GpuMemory::Balanced)
+    ///     .run(|app| {
+    ///         app.add_surface(config, gallery);
+    ///     });
+    /// ```
+    pub fn gpu_memory(mut self, memory: GpuMemory) -> Self {
+        self.gpu_memory = memory;
+        self
+    }
+
+    /// Where the loop's device will come from.
+    fn gpu_slot(&self) -> GpuSlot {
+        GpuSlot::lazy(self.gpu_memory.clone())
     }
 
     /// Add a surface to the application.
@@ -3025,7 +3056,7 @@ impl App {
             first_answer.wait();
         }
 
-        let mut gpu = GpuSlot::lazy(renderer::GpuMemory::default());
+        let mut gpu = self.gpu_slot();
 
         // Create surface manager and runtime entries for each surface
         let mut surface_manager = SurfaceManager::new();
@@ -4712,6 +4743,19 @@ mod what_the_loop_waits_for {
 
     const FRAME: Duration = Duration::from_millis(16);
 
+    /// What the application says about the GPU's memory is what the loop's
+    /// device will be asked for.
+    #[test]
+    fn the_loop_asks_for_the_memory_the_application_chose() {
+        assert!(matches!(
+            App::new().gpu_memory(GpuMemory::Fast).gpu_slot(),
+            GpuSlot::Lazy {
+                memory: GpuMemory::Fast,
+                ..
+            }
+        ));
+    }
+
     /// An idle loop still holding a device it no longer needs wakes to let
     /// it go, rather than sleeping on it until something else comes along.
     #[test]
@@ -4722,12 +4766,12 @@ mod what_the_loop_waits_for {
         let closed = Instant::now();
         let slot = GpuSlot::Lazy {
             gpu: Some(gpu),
-            memory: renderer::GpuMemory::default(),
+            memory: GpuMemory::default(),
             idle_since: Some(closed),
         };
         assert_eq!(wake_deadline(&slot), Some(closed + renderer::GPU_GRACE));
         assert_eq!(
-            wake_deadline(&GpuSlot::lazy(renderer::GpuMemory::default())),
+            wake_deadline(&GpuSlot::lazy(GpuMemory::default())),
             None,
             "nothing held, nothing to wake for"
         );
