@@ -52,6 +52,8 @@ pub struct WidgetRef {
     /// out and cleared when it leaves the tree. `None` before the first layout,
     /// which is why [`focus`](Self::focus) has to survive being called early.
     widget: RwSignal<Option<WidgetId>>,
+    /// Whether a frame brings `signal` and `laid_out` up to date.
+    tracked: bool,
 }
 
 impl WidgetRef {
@@ -66,6 +68,10 @@ impl WidgetRef {
     /// changed. [`layout_rect`](Self::layout_rect) is the same box with the
     /// transforms taken out.
     pub fn rect(&self) -> Signal<Rect> {
+        debug_assert!(
+            self.tracked,
+            "the bounds of an untracked WidgetRef are never kept"
+        );
         self.signal.read_only()
     }
 
@@ -82,6 +88,10 @@ impl WidgetRef {
     /// Updated after a layout or a scroll that moved or resized the box, and
     /// written only when it changed — an animating transform never writes it.
     pub fn layout_rect(&self) -> Signal<Rect> {
+        debug_assert!(
+            self.tracked,
+            "the bounds of an untracked WidgetRef are never kept"
+        );
         self.laid_out.read_only()
     }
 
@@ -155,6 +165,21 @@ pub fn create_widget_ref() -> WidgetRef {
         signal: create_signal(Rect::default()),
         laid_out: create_signal(Rect::default()),
         widget: create_signal(None),
+        tracked: true,
+    }
+}
+
+/// A `WidgetRef` whose bounds are never kept: [`rect`](WidgetRef::rect) and
+/// [`layout_rect`](WidgetRef::layout_rect) are not brought up to date, and no
+/// frame asks where its widget is. What a ref that only names a widget
+/// wants — [`focus`](WidgetRef::focus) — for nothing a frame.
+///
+/// Made untracked rather than turned so: a ref is `Copy`, and a tracked copy
+/// of one the registry holds untracked would read bounds nobody keeps.
+pub fn create_untracked_widget_ref() -> WidgetRef {
+    WidgetRef {
+        tracked: false,
+        ..create_widget_ref()
     }
 }
 
@@ -186,7 +211,7 @@ pub(crate) fn register_widget_ref(id: WidgetId, widget_ref: WidgetRef) {
 /// nothing unless something may have moved since it last ran — a layout, a
 /// scroll, a transform, a widget arriving or leaving; see
 /// [`Tree::note_placements_moved`]. A frame that only repaints asks nobody.
-/// Only the widgets a ref points at, and their ancestors, are asked
+/// Only the widgets a tracked ref points at, and their ancestors, are asked
 /// where they are, each once however many refs are below it; a rect that did
 /// not move writes nothing, because a signal set to the value it holds
 /// notifies nobody.
@@ -216,13 +241,16 @@ pub(crate) fn update_widget_refs(tree: &Tree) {
                     return false;
                 }
                 let attached = widget_ref.widget();
-                let present = tree
-                    .surface_relative_boxes_in(id, &mut placed)
-                    .map(|(drawn, laid_out)| {
-                        widget_ref.signal.set(drawn);
-                        widget_ref.laid_out.set(laid_out);
-                    })
-                    .is_some();
+                let present = if widget_ref.tracked {
+                    tree.surface_relative_boxes_in(id, &mut placed)
+                        .map(|(drawn, laid_out)| {
+                            widget_ref.signal.set(drawn);
+                            widget_ref.laid_out.set(laid_out);
+                        })
+                        .is_some()
+                } else {
+                    tree.contains(id)
+                };
                 if present {
                     true
                 } else {

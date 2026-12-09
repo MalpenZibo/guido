@@ -2243,7 +2243,7 @@ mod what_a_frame_asks_of_its_refs {
     use crate::layout::Flex;
     use crate::reactive::{RwSignal, create_signal};
     use crate::transform::Translate;
-    use crate::widget_ref::{WidgetRef, create_widget_ref};
+    use crate::widget_ref::{WidgetRef, create_untracked_widget_ref, create_widget_ref};
     use crate::widgets::{Color, Container, Scroll, ScrollSource, container};
 
     /// `inner` at the bottom of `depth` plain containers, in a 200x200
@@ -2389,5 +2389,21 @@ mod what_a_frame_asks_of_its_refs {
             return;
         };
         assert_eq!(two, one + 1, "the second ref adds only itself");
+    }
+
+    /// A ref kept only to name its widget is never asked where it is, and
+    /// still names it.
+    #[test]
+    fn an_untracked_ref_is_asked_nothing_and_still_names_its_widget() {
+        let label = create_untracked_widget_ref();
+        let Some((mut app, id)) =
+            surface(move || scrolled(3, container().height(40.0).widget_ref(label)))
+        else {
+            return;
+        };
+        asked(&app);
+        scroll_by(&mut app, id, 30.0);
+        assert_eq!(asked(&app), 0);
+        assert!(label.widget().is_some(), "it names the widget it is on");
     }
 }

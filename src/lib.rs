@@ -359,7 +359,7 @@ pub mod prelude {
         spawn_surface, surface_handle,
     };
     pub use crate::transform::{Scale, Translate};
-    pub use crate::widget_ref::{WidgetRef, create_widget_ref};
+    pub use crate::widget_ref::{WidgetRef, create_untracked_widget_ref, create_widget_ref};
     pub use crate::widgets::{
         AnyWidget, Border, Color, Container, ContentFit, Control, CornerRadii, Corners, Event,
         EventResponse, FontFamily, FontFeatures, FontStyle, FontWeight, GradientDirection, Image,
