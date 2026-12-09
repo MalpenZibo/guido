@@ -150,6 +150,9 @@ pub struct Measured {
     /// justified text has lines to stretch: cosmic-text stretches every line
     /// but a paragraph's last.
     pub wraps: bool,
+    /// Whether the fit cut the text: a limit dropped a line, or a mark took
+    /// the end of one.
+    pub cut: bool,
     /// The widest run no line may break inside — a word, as the line breaker
     /// finds words — for a text measured to wrap: the narrowest it can be
     /// before a line runs past its box. Nothing for one that does not wrap.
@@ -282,7 +285,7 @@ impl TextMeasurer {
         }
 
         let measured = {
-            let buffer = self.shape(
+            let (buffer, cut) = self.shape(
                 text,
                 font_size,
                 None,
@@ -353,6 +356,7 @@ impl TextMeasurer {
                     .lines
                     .iter()
                     .any(|line| line.layout_opt().is_some_and(|lines| lines.len() > 1)),
+                cut,
             }
         };
 
@@ -383,7 +387,7 @@ impl TextMeasurer {
         line_height: LineHeight,
         letter_spacing: f32,
         fit: Option<LineFit>,
-    ) -> Buffer {
+    ) -> (Buffer, bool) {
         let fit = fit.unwrap_or(LineFit::wrapping(max_width));
         super::text::shape(
             &mut self.font_system,
@@ -430,18 +434,20 @@ impl TextMeasurer {
         }
 
         // Widths only, which no line height changes.
-        let buffer = self.shape(
-            text,
-            font_size,
-            None,
-            font_family,
-            font_weight,
-            font_style,
-            font_features,
-            LineHeight::Normal,
-            letter_spacing,
-            None,
-        );
+        let buffer = self
+            .shape(
+                text,
+                font_size,
+                None,
+                font_family,
+                font_weight,
+                font_style,
+                font_features,
+                LineHeight::Normal,
+                letter_spacing,
+                None,
+            )
+            .0;
 
         // The x each cluster starts at, by byte. A letter and a mark the font
         // cannot compose are two glyphs with one start, and the mark's pen is
@@ -938,6 +944,7 @@ mod fit_tests {
                 0.0,
                 fit,
             )
+            .0
             .layout_runs()
             .map(|run| run.glyphs.iter().map(|g| g.glyph_id).collect())
             .collect();
@@ -954,6 +961,7 @@ mod fit_tests {
                 0.0,
                 None,
             )
+            .0
             .layout_runs()
             .next()
             .and_then(|run| run.glyphs.first().map(|g| g.glyph_id))
@@ -1415,18 +1423,20 @@ mod letter_spacing_tests {
     fn a_combining_mark_lands_one_spacing_past_its_base() {
         let mut m = measurer();
         let mark_from_base = |m: &mut TextMeasurer, spacing| {
-            let buffer = m.shape(
-                "x\u{301}",
-                20.0,
-                None,
-                FontFamily::name("DejaVu Sans Mono"),
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                FontFeatures::new(),
-                LineHeight::Normal,
-                spacing,
-                None,
-            );
+            let buffer = m
+                .shape(
+                    "x\u{301}",
+                    20.0,
+                    None,
+                    FontFamily::name("DejaVu Sans Mono"),
+                    FontWeight::NORMAL,
+                    FontStyle::Normal,
+                    FontFeatures::new(),
+                    LineHeight::Normal,
+                    spacing,
+                    None,
+                )
+                .0;
             let run = buffer.layout_runs().next().expect("one line");
             assert_eq!(run.glyphs.len(), 2, "a base and its mark");
             let at = |g: &cosmic_text::LayoutGlyph| g.x + g.x_offset;

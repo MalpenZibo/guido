@@ -310,7 +310,8 @@ impl TextQuadRenderer {
             (Some(box_width), Some(shaped_height)),
             entry.fit,
             effective_scale,
-        );
+        )
+        .0;
         // cosmic-text centres a line's glyphs in it, so on a line shorter
         // than they are they reach past it by half the difference each way:
         // as much as the face's own line, ascent to descent, overhangs it.

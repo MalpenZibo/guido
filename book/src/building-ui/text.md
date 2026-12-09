@@ -631,6 +631,33 @@ widest word, and one that does neither cannot shrink at all.
 Both are reactive like every other text property: `max_lines` takes an
 `Option<u32>`, so a signal can lift the limit with `None`.
 
+### Knowing Whether It Was Cut
+
+A text cut short can have its whole content shown somewhere else — a "more"
+button, a tooltip — and only when it was cut: a line that fits needs nothing
+repeating it. `cut()` hands out a signal that says so, written by layout when
+it changes:
+
+```rust
+# extern crate guido;
+# use guido::prelude::*;
+# fn main() {
+# let error = "the check failed with an error long enough to need more than three lines";
+let detail = text(error).max_lines(3).overflow(TextOverflow::Ellipsis);
+let cut = detail.cut();
+container()
+    .layout(Flex::column().spacing(4.0))
+    .child(detail)
+    .child(container().visible(cut).child(text("Show all")))
+# ;
+# }
+```
+
+It is true when the limit dropped a line, whatever `overflow` marks it with, and
+when an ellipsis took the end of one — a `nowrap()` text's at the edge of its
+box included. An unwrapped text with no ellipsis is never cut: the container
+around it clips it, and the text has all its lines.
+
 ## Reactive Text
 
 Text content can update based on signals:
@@ -820,6 +847,7 @@ impl Text {
     pub fn align<M>(self, align: impl IntoSignal<TextAlign, M>) -> Self;
     pub fn max_lines<M>(self, lines: impl IntoSignal<Option<u32>, M>) -> Self;  // .max_lines(2)
     pub fn overflow<M>(self, overflow: impl IntoSignal<TextOverflow, M>) -> Self;
+    pub fn cut(&self) -> Signal<bool>;  // whether the last layout cut it
     pub fn text_box<M1, M2>(self, top: impl IntoSignal<TextEdge, M1>, bottom: impl IntoSignal<TextEdge, M2>) -> Self;
 }
 ```

@@ -1,6 +1,8 @@
 use crate::default_font_family;
 use crate::layout::{Constraints, Size};
-use crate::reactive::signal::{RwSignal, create_signal};
+use std::cell::OnceCell;
+
+use crate::reactive::signal::{RwSignal, Signal, create_signal};
 use crate::reactive::{IntoSignal, Prop};
 use crate::renderer::{LineFit, PaintContext, measure_text_full};
 use crate::tree::{LayoutCtx, Tree, WidgetId};
@@ -144,6 +146,9 @@ pub struct Text {
     max_lines: Prop<Option<u32>>,
     /// What marks the cut when the text is longer than its lines.
     overflow: Prop<TextOverflow>,
+    /// Whether the last layout cut the text, once somebody has asked
+    /// [`cut`](Self::cut). Absent for every text nobody asks.
+    cut: OnceCell<RwSignal<bool>>,
     /// Where each line sits across the text's box. Read at paint: it moves
     /// glyphs inside a box whose size it does not change.
     align: Prop<TextAlign>,
@@ -194,6 +199,7 @@ impl Text {
             wrap: Prop::Unset,
             max_lines: Prop::Unset,
             overflow: Prop::Unset,
+            cut: OnceCell::new(),
             align: Prop::Unset,
             backdrop_blur: Prop::Unset,
             text_box: None,
@@ -259,6 +265,27 @@ impl Text {
     pub fn overflow<M>(mut self, overflow: impl IntoSignal<TextOverflow, M>) -> Self {
         self.overflow = overflow.into_prop();
         self
+    }
+
+    /// Whether the text was cut: true when [`max_lines`](Self::max_lines)
+    /// dropped a line, or an [`overflow`](Self::overflow) mark took the end of
+    /// one. Updated by layout, and written only when it changes. An unwrapped
+    /// text with no mark is never cut: its container clips it.
+    ///
+    /// What shows the whole text somewhere else only when this one could not:
+    ///
+    /// ```no_run
+    /// # use guido::prelude::*;
+    /// # let error = String::from("a long error");
+    /// let detail = text(error).max_lines(3).overflow(TextOverflow::Ellipsis);
+    /// let cut = detail.cut();
+    /// container()
+    ///     .layout(Flex::column())
+    ///     .child(detail)
+    ///     .child(container().visible(cut).child(text("Show all")));
+    /// ```
+    pub fn cut(&self) -> Signal<bool> {
+        self.cut.get_or_init(|| create_signal(false)).read_only()
     }
 
     /// Where each line sits across the text's box.
@@ -479,6 +506,19 @@ impl Widget for Text {
             self.cached_letter_spacing,
             self.cached_fit,
         );
+
+        // Told only by the layout that places the text: a measure asks the
+        // size of one it may lay out in other room. A measure that finds the
+        // cut changed says its answer belongs to its own pass, or the layout
+        // after it would take that answer from the cache and never say so; a
+        // cut that did not change leaves the two passes sharing it.
+        if let Some(cut) = self.cut.get() {
+            if ctx.placing() {
+                cut.set(measured.cut);
+            } else if ctx.measuring() && cut.get_untracked() != measured.cut {
+                ctx.answer_depends_on_the_pass();
+            }
+        }
 
         // The box ends on the lines it was told to, and the glyphs stay where
         // they were: what the trim takes off the line box, they now reach past
@@ -853,6 +893,226 @@ mod tests {
         );
         assert_eq!(cut.height, LINE * 2.0, "{cut:?}");
         assert!(cut.width <= 120.0, "{cut:?}");
+    }
+
+    /// Lay `text` out in a box of `width` and answer with what its
+    /// [`cut`](Text::cut) says.
+    fn cut_at(text: Text, width: f32) -> bool {
+        let cut = text.cut();
+        laid_out(text, width);
+        cut.get_untracked()
+    }
+
+    /// How many times `signal` has been written to a new value, counting
+    /// the read that starts the count.
+    fn writes_of(signal: Signal<bool>) -> crate::reactive::RwSignal<u32> {
+        let writes = create_signal(0);
+        crate::reactive::create_effect(move || {
+            signal.get();
+            writes.update(|n| *n += 1);
+        });
+        writes
+    }
+
+    /// A limit that drops lines cuts the text, marked or not: the lines it
+    /// dropped are gone either way.
+    #[test]
+    fn a_limit_that_drops_lines_is_a_cut() {
+        for overflow in [TextOverflow::Clip, TextOverflow::Ellipsis] {
+            let text = Text::new(OVERLONG).max_lines(2).overflow(overflow);
+            assert!(
+                cut_at(text, 120.0),
+                "two lines of {overflow:?} dropped some"
+            );
+            let text = Text::new("one\ntwo\nthree").max_lines(2).overflow(overflow);
+            assert!(
+                cut_at(text, 400.0),
+                "a paragraph past the limit, {overflow:?}"
+            );
+        }
+    }
+
+    /// A text that fits its limit is not cut, and an unwrapped one clipped by
+    /// its box is not either: what clips it is the container, not the text.
+    #[test]
+    fn a_text_that_fits_is_not_cut() {
+        for overflow in [TextOverflow::Clip, TextOverflow::Ellipsis] {
+            let text = Text::new("short").max_lines(2).overflow(overflow);
+            assert!(!cut_at(text, 400.0), "a word in two lines of {overflow:?}");
+        }
+        assert!(!cut_at(Text::new("one\ntwo").max_lines(2), 400.0));
+        assert!(!cut_at(Text::new(OVERLONG).nowrap(), 120.0));
+    }
+
+    /// An unwrapped text with an ellipsis is cut where a line runs past its
+    /// box, with no limit: the mark is the cut.
+    #[test]
+    fn an_unwrapped_ellipsis_past_the_box_is_a_cut() {
+        let text = Text::new(OVERLONG)
+            .nowrap()
+            .overflow(TextOverflow::Ellipsis);
+        assert!(cut_at(text, 120.0));
+    }
+
+    /// The flag follows the box: widening it until the text fits clears it,
+    /// and a layout that cuts the same is not a write.
+    #[test]
+    fn the_cut_follows_the_box_and_is_written_on_change() {
+        let label = Text::new(OVERLONG)
+            .max_lines(1)
+            .overflow(TextOverflow::Ellipsis);
+        let cut = label.cut();
+        let writes = writes_of(cut);
+        let mut tree = Tree::new();
+        let root = tree.register(Box::new(label));
+        tree.with_widget_mut(root, |w, id, t| w.register_children(t, id));
+
+        measured(&mut tree, root, 120.0);
+        assert!(cut.get_untracked(), "one line of a long text is cut");
+        let after_cut = writes.get_untracked();
+
+        tree.mark_needs_layout(root);
+        measured(&mut tree, root, 120.0);
+        assert_eq!(
+            writes.get_untracked(),
+            after_cut,
+            "the same cut is not written again"
+        );
+
+        measured(&mut tree, root, 100_000.0);
+        assert!(!cut.get_untracked(), "the whole text fits a box this wide");
+        assert_eq!(writes.get_untracked(), after_cut + 1);
+    }
+
+    /// A content-sized surface measures its content and then lays it out at
+    /// the size it measured: the layout after the measure says the text was
+    /// cut, though the measure, which says nothing, asked the same question.
+    #[test]
+    fn a_layout_after_a_measure_says_the_text_was_cut() {
+        let label = Text::new(OVERLONG)
+            .max_lines(2)
+            .overflow(TextOverflow::Ellipsis);
+        let cut = label.cut();
+        let mut tree = Tree::new();
+        let root = tree.register(Box::new(container().width(300.0).height(60.0).child(label)));
+        tree.with_widget_mut(root, |w, id, t| w.register_children(t, id));
+
+        let room = Constraints::new(0.0, 0.0, 400.0, 600.0);
+        let natural = tree.measure_widget(root, room).expect("measured");
+        assert!(!cut.get_untracked(), "a measure is not a placement");
+        jobs::pump_and_layout(&mut tree, root, Constraints::tight(natural));
+        assert!(
+            cut.get_untracked(),
+            "the layout after it places the text cut"
+        );
+    }
+
+    /// Only the layout that places the text says whether it was cut. A
+    /// measure asks its size in other room — a content-sized surface's at
+    /// the surface's natural size, a wrapping row's at no width at all —
+    /// and what the text would be there is not what it is.
+    #[test]
+    fn a_measure_does_not_say_whether_the_text_was_cut() {
+        let label = Text::new(OVERLONG)
+            .max_lines(1)
+            .overflow(TextOverflow::Ellipsis);
+        let cut = label.cut();
+        let writes = writes_of(cut);
+        let mut tree = Tree::new();
+        let row = tree.register(Box::new(
+            container()
+                .width(120.0)
+                .layout(crate::layout::Flex::row().wrap(true))
+                .child(label),
+        ));
+        tree.with_widget_mut(row, |w, id, t| w.register_children(t, id));
+        let text = tree.get_children(row)[0];
+
+        measured(&mut tree, row, 400.0);
+        assert!(cut.get_untracked(), "placed in 120, one line of it is cut");
+        let placed = writes.get_untracked();
+
+        tree.mark_needs_layout(text);
+        measured(&mut tree, row, 400.0);
+        assert_eq!(
+            writes.get_untracked(),
+            placed,
+            "the row's measure at no width is not a write"
+        );
+
+        tree.mark_needs_layout(text);
+        tree.measure_widget(text, Constraints::new(0.0, 0.0, 100_000.0, 600.0));
+        assert!(
+            cut.get_untracked(),
+            "a surface's measure is not a placement"
+        );
+    }
+
+    /// A text in a row too short for it is cut at the length the row lets
+    /// it keep, and says so once: laid out again with nothing changed, it is
+    /// not first placed at the row's whole length, where it fits, and then
+    /// at the length it keeps, writing its cut false and back to true.
+    #[test]
+    fn a_text_a_row_shrinks_writes_its_cut_once() {
+        let label = Text::new("a few words")
+            .font_size(20.0)
+            .line_height(LineHeight::Absolute(LINE))
+            .max_lines(1)
+            .overflow(TextOverflow::Ellipsis);
+        let cut = label.cut();
+        let writes = writes_of(cut);
+        let mut tree = Tree::new();
+        let row = tree.register(Box::new(
+            container()
+                .width(200.0)
+                .layout(crate::layout::Flex::row())
+                .child(label)
+                .child(container().width(160.0).height(10.0)),
+        ));
+        tree.with_widget_mut(row, |w, id, t| w.register_children(t, id));
+        let text = tree.get_children(row)[0];
+
+        measured(&mut tree, row, 400.0);
+        assert!(cut.get_untracked(), "kept to 40 wide, the text is cut");
+        let first = writes.get_untracked();
+
+        for _ in 0..3 {
+            tree.mark_needs_layout(text);
+            measured(&mut tree, row, 400.0);
+        }
+        assert_eq!(
+            writes.get_untracked(),
+            first,
+            "laid out again, the same cut"
+        );
+    }
+
+    /// Something shown only while a text is cut settles with it: once the
+    /// text has been laid out, the row has nothing left to do.
+    #[test]
+    fn what_a_cut_shows_settles_with_it() {
+        let label = Text::new("a few words")
+            .font_size(20.0)
+            .line_height(LineHeight::Absolute(LINE))
+            .max_lines(1)
+            .overflow(TextOverflow::Ellipsis);
+        let cut = label.cut();
+        let mut tree = Tree::new();
+        let row = tree.register(Box::new(
+            container()
+                .width(200.0)
+                .layout(crate::layout::Flex::row())
+                .child(label)
+                .child(container().width(160.0).height(10.0))
+                .child(container().visible(cut).child(Text::new("more"))),
+        ));
+        tree.with_widget_mut(row, |w, id, t| w.register_children(t, id));
+
+        for _ in 0..3 {
+            measured(&mut tree, row, 400.0);
+        }
+        assert!(cut.get_untracked());
+        assert!(!jobs::has_pending_jobs(), "the row is idle");
     }
 
     /// A justified text that wraps is as wide as the width it was offered,
