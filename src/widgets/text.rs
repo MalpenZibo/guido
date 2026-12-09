@@ -510,8 +510,7 @@ impl Widget for Text {
         // Told only by the layout that places the text: a measure asks the
         // size of one it may lay out in other room.
         if let Some(cut) = self.cut.get()
-            && !ctx.measuring()
-            && !ctx.sizing()
+            && ctx.placing()
         {
             cut.set(measured.cut);
         }

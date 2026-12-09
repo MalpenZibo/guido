@@ -1476,6 +1476,16 @@ impl Tree {
         self.pass.is_measure()
     }
 
+    /// Whether what is laying out places what it lays out: neither a
+    /// [`measure`](Self::measuring) nor a read for a size alone under
+    /// [`LayoutCtx::measure_child`]. What a widget leaves behind for anybody
+    /// else — a slide, a size it heads to, a signal it writes — is left by
+    /// the placement alone, since the others ask about room it may never be
+    /// given.
+    pub(crate) fn placing(&self) -> bool {
+        !self.measuring() && !self.sizing
+    }
+
     /// Run `f` under `pass`, and put back whatever pass was running.
     fn with_pass<R>(&mut self, pass: LayoutPass, f: impl FnOnce(&mut Tree) -> R) -> R {
         let previous = self.enter_pass(pass);
@@ -2189,7 +2199,7 @@ impl Tree {
     /// is running — either places things where the layout after it puts them
     /// back.
     fn hover_can_go_stale(&self) -> bool {
-        !self.pointer.at.is_empty() && !self.pointer.rechecking && !self.measuring() && !self.sizing
+        !self.pointer.at.is_empty() && !self.pointer.rechecking && self.placing()
     }
 
     /// Forget where the pointer is on the surface rooted at `root`, because
@@ -3538,7 +3548,7 @@ impl Tree {
         let Some(idx) = self.get_dense_index(id) else {
             return;
         };
-        let slides = !self.measuring() && !self.sizing && self.slide_to(id, x, y);
+        let slides = self.placing() && self.slide_to(id, x, y);
         if self.dense[idx].origin == (x, y) && !slides {
             return;
         }
@@ -6197,5 +6207,11 @@ impl LayoutCtx<'_> {
     /// laid out in other room.
     pub(crate) fn sizing(&self) -> bool {
         self.tree.sizing
+    }
+
+    /// Whether this layout places what it lays out — see
+    /// [`Tree::placing`].
+    pub(crate) fn placing(&self) -> bool {
+        self.tree.placing()
     }
 }

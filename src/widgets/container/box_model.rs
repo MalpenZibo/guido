@@ -438,7 +438,7 @@ impl Container {
         // flight, it is asked where it is heading first; where this one says
         // so, the motion starts on this frame, and the layout that found it
         // is where the content is, not where it is going.
-        let measures = !ctx.measuring() && !ctx.sizing() && self.animates_to_its_content(lengths);
+        let measures = ctx.placing() && self.animates_to_its_content(lengths);
         let settled = if !measures {
             Some(self.lay_out_children(ctx, child))
         } else if ctx.last_layout_depended_on_the_pass() {

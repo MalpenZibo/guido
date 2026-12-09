@@ -48,7 +48,7 @@ impl Widget for Counted {
     fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
         let Counts { placed, ran } = &self.counts;
         ran.set(ran.get() + 1);
-        if !ctx.sizing() && !ctx.measuring() {
+        if ctx.placing() {
             placed.set(placed.get() + 1);
         }
         ctx.set_minimum(Size::new(self.least, self.deep));
