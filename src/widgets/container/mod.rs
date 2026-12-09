@@ -2469,12 +2469,13 @@ impl Widget for Container {
         }
         let bounds = tree.get_bounds(id).unwrap_or_default();
         let placed = self.placed(tree, id, bounds);
-        let hit = HitContext {
+        let mut hit = HitContext {
             bounds,
             corners: self.animated_corners(id),
             transform: placed.transform,
             pivot: placed.pivot,
             withheld: tree.withholding(),
+            on_a_child: false,
         };
 
         // Undo our own transform before hit testing against the laid-out
@@ -2567,7 +2568,14 @@ impl Widget for Container {
             }
         }
 
-        let inside = self.owe_pointer_move(tree, &hit, &local_event);
+        // Kept before the children and settled after them, once they have said
+        // whether the point is on one of them: where this container's move
+        // goes among those owed, so it still hears it before they do, and what
+        // was said of the cursor above, taken so a child that says its own
+        // can be told apart, and put back if none does.
+        let move_slot = tree.pointer_move_slot();
+        let cursor_above = tree.cursor_under_the_point();
+        tree.point_shows_cursor(Prop::Unset);
 
         // Children are positioned relative to our origin (and to the scroll
         // offset, when we scroll), so their events have to be too.
@@ -2634,7 +2642,7 @@ impl Widget for Container {
         // drawn — not one a press holds, which answers a drag wherever it goes,
         // nor through a point clipped away or covered, which only a press
         // reaches.
-        let on_a_child = stopped_at.is_some_and(|(index, _)| {
+        hit.on_a_child = stopped_at.is_some_and(|(index, _)| {
             self.interaction.is_some()
                 && !tree.withholding()
                 && child_event.coords().is_some_and(|at| {
@@ -2662,9 +2670,17 @@ impl Widget for Container {
             tree.end_withholding(was);
         }
 
+        if !tree.cursor_under_the_point().is_set() {
+            tree.point_shows_cursor(cursor_above);
+            if hit.on_a_child {
+                self.claim_the_cursor(tree, &hit, &local_event);
+            }
+        }
+
         // Before anything below can return: a child taking the move must not
         // keep this container from tracking its own hover.
-        self.track_pointer(tree, id, &hit, &local_event, on_a_child, inside, at);
+        let inside = self.owe_pointer_move(tree, &hit, &local_event, move_slot);
+        self.track_pointer(tree, id, &hit, &local_event, inside, at);
 
         // After the children, so that a scroller inside this one claims the
         // finger first — and whether or not one of them took the move, because

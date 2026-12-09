@@ -283,7 +283,9 @@ declared `opacity_mode` — and the transition declared on `opacity` carries it.
 
 Ripple effects provide Material Design-style touch feedback. The disc appears at
 the click point already at about a third of its final size and spreads from
-there; a release **completes** the expansion while fading the disc out, and the
+there — or, for a press on a child hanging outside the container, from the
+nearest point of the container's edge, since the disc is clipped to its shape;
+a release **completes** the expansion while fading the disc out, and the
 pointer leaving without a release fades it quickly without completing anything.
 
 The radius never goes backwards, a short press does not truncate the growth, and

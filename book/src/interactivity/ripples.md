@@ -84,8 +84,10 @@ Combine ripples with other pressed state changes:
 ## How Ripples Work
 
 1. **Press** - a disc appears at the click point, already at about a third of
-   its final size, and starts spreading
-2. **Release inside** - the press happened, so the remaining expansion is
+   its final size, and starts spreading. A press on a child hanging outside
+   the container starts it from the nearest point of the container's edge,
+   since the disc is drawn only inside the container
+2. **Release on the container** - the press happened, so the remaining expansion is
    *completed* rather than interrupted, while the disc fades out
 3. **Release elsewhere, or drag off the button** - nothing was activated, and
    the ripple says the same thing `on_click` does: the disc just fades, quickly

@@ -90,6 +90,13 @@ well. A container that clips what is inside it hides that part, and the pointer
 there is on neither. A child still holding a drag it started, a field selecting
 text, does not keep the pointer on the container once it is off both.
 
+The same goes for everything else the pointer does there, as in the browser:
+a press, a click or the wheel on the part of the badge that hangs out, which the
+badge does not take itself, is the pill's, and the pill's cursor shows there
+unless the badge declares its own. A badge with its own `on_click` keeps its
+click. Only `on_mouse_down_capture` stays on the pill's own shape, because it
+hears the press before the badge has been asked.
+
 When one pointer move leaves some containers and enters others, every
 `on_hover(false)` it causes is called before any `on_hover(true)`. Leaves go
 from the innermost container outward, enters from the outermost inward, so the

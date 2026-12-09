@@ -16,7 +16,8 @@
 //! control notices:
 //!
 //! - **hover** — the pointer is inside my bounds, or on a control inside me
-//! - **press** — the pointer is down inside my bounds
+//! - **press** — the pointer is down inside my bounds, or on a control inside
+//!   me that did not take it
 //! - **focus** — the focus is inside my subtree
 //!
 //! Which is what makes the case that had no answer work: a label reacting to

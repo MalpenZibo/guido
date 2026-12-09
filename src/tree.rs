@@ -1135,7 +1135,8 @@ impl Tree {
     /// because it is inside this widget.
     ///
     /// Called from a widget's own event handling, where the point is already
-    /// in its coordinates, and only for a point inside it. Whoever says it last
+    /// in its coordinates, and only for a point on it: inside it, or for a
+    /// container, on a child of it hanging outside it. Whoever says it last
     /// wins, and the dispatch order makes that the innermost widget — see
     /// [`cursor_under_the_point`](Self::cursor_under_the_point). Public for
     /// the same reason
@@ -2344,17 +2345,31 @@ impl Tree {
     /// boundary events before the move (#932): a widget hears the pointer
     /// enter it before it hears it move over it, and the widget the pointer
     /// left hears so first.
+    ///
+    /// Said at `slot`, a place [`Self::pointer_move_slot`] gave before the
+    /// widget's children had the event: a container learns whether the move
+    /// is on one of them only afterwards, and still hears it before they do.
     pub(crate) fn pointer_moved(
         &mut self,
+        slot: usize,
         x: f32,
         y: f32,
         callback: &crate::widgets::container::PointerMoveCallback,
     ) {
-        self.pointer_moves.push(PointerMove {
-            x,
-            y,
-            callback: std::rc::Rc::clone(callback),
-        });
+        self.pointer_moves.insert(
+            slot,
+            PointerMove {
+                x,
+                y,
+                callback: std::rc::Rc::clone(callback),
+            },
+        );
+    }
+
+    /// Where a move said now would go among those owed: what a container
+    /// keeps before its children have the event, for [`Self::pointer_moved`].
+    pub(crate) fn pointer_move_slot(&self) -> usize {
+        self.pointer_moves.len()
     }
 
     /// Say what [`Self::hover_changed`] and [`Self::pointer_moved`] held:
