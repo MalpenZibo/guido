@@ -56,6 +56,8 @@ struct RecordedSurface {
     /// `conflicting_grab_popups` cannot be answered without it, and a recorder
     /// that throws it away leaves that path with no sensor at all.
     grab: bool,
+    /// The rectangle a popup was anchored to when it was made.
+    anchor_rect: Option<crate::widgets::Rect>,
     /// What a popup sized to its content on some axis pins when it is
     /// measured, or `None` for a surface whose size is its own.
     content_pins: Option<(Option<u32>, Option<u32>)>,
@@ -420,6 +422,7 @@ impl Platform for Recorder {
             RecordedSurface {
                 parent: Some(parent),
                 grab: config.grab,
+                anchor_rect: Some(config.anchor_rect),
                 content_pins: config.content_pins(),
                 width: size.0,
                 height: size.1,
@@ -976,6 +979,12 @@ impl Headless {
     /// blur hands it over again, and it is the platform that drops the repeat.
     pub fn blur_regions_asked(&self, id: SurfaceId) -> &[Vec<Rect>] {
         &self.host.get(id).blur_regions
+    }
+
+    /// The rectangle a popup was anchored to when it was made, in its parent
+    /// surface's coordinates.
+    pub fn popup_anchor_rect(&self, id: SurfaceId) -> Option<Rect> {
+        self.host.get(id).anchor_rect
     }
 
     /// Every size a content-sized popup asked to be repositioned to, oldest
@@ -2234,5 +2243,201 @@ mod the_device_it_holds {
                 ..
             }
         ));
+    }
+}
+
+#[cfg(test)]
+mod what_a_frame_asks_of_its_refs {
+    use super::*;
+    use crate::layout::Flex;
+    use crate::reactive::{RwSignal, create_signal};
+    use crate::transform::Translate;
+    use crate::widget_ref::{WidgetRef, create_untracked_widget_ref, create_widget_ref};
+    use crate::widgets::{Color, Container, Scroll, ScrollSource, container};
+
+    /// `inner` at the bottom of `depth` plain containers, in a 200x200
+    /// scroller over 400 of content.
+    fn scrolled(depth: usize, inner: Container) -> Container {
+        let deep = (0..depth).fold(inner, |widget, _| container().child(widget));
+        container()
+            .width(200.0)
+            .height(200.0)
+            .scroll(Scroll::vertical())
+            .child(
+                container()
+                    .layout(Flex::column())
+                    .child(container().height(100.0))
+                    .child(deep)
+                    .child(container().height(300.0)),
+            )
+    }
+
+    fn surface(view: impl Fn() -> Container + 'static) -> Option<(Headless, SurfaceId)> {
+        let mut app = Headless::new_or_skip()?;
+        let id = app.surface(SurfaceConfig::new().width(200).height(200), view);
+        app.configure(id, 200, 200, 1.0);
+        app.step();
+        Some((app, id))
+    }
+
+    fn scroll_by(app: &mut Headless, id: SurfaceId, dy: f32) {
+        let now = Instant::now();
+        app.event_at(id, Event::mouse_enter(100.0, 100.0), now);
+        app.event_at(
+            id,
+            Event::scroll(100.0, 100.0, 0.0, dy, ScrollSource::Wheel),
+            now,
+        );
+        app.step();
+    }
+
+    fn asked(app: &Headless) -> usize {
+        app.tree.take_placements_asked()
+    }
+
+    /// A hover fade repaints a row and moves nothing: nobody is asked where
+    /// they are. A scroll moves every row, and the ref follows it.
+    #[test]
+    fn a_frame_that_moves_nothing_asks_no_ref_where_it_is() {
+        let card = create_widget_ref();
+        let tint: RwSignal<Color> = create_signal(Color::WHITE);
+        let Some((mut app, id)) = surface(move || {
+            scrolled(
+                3,
+                container().height(40.0).background(tint).widget_ref(card),
+            )
+        }) else {
+            return;
+        };
+        asked(&app);
+
+        tint.set(Color::BLACK);
+        app.step();
+        assert_eq!(asked(&app), 0, "a colour moves nothing");
+        assert_eq!(card.rect().get_untracked().y, 100.0);
+
+        scroll_by(&mut app, id, 30.0);
+        assert!(asked(&app) > 0, "a scroll moves it");
+        assert_eq!(card.rect().get_untracked().y, 70.0);
+    }
+
+    /// A transform that goes back to none moves the widget as surely as one
+    /// that leaves it, and a widget that stays transformed while its colour
+    /// changes moves nowhere.
+    #[test]
+    fn a_ref_follows_a_transform_there_and_back() {
+        let card = create_widget_ref();
+        let shift = create_signal(Translate::new(10.0, 0.0));
+        let tint: RwSignal<Color> = create_signal(Color::WHITE);
+        let Some((mut app, _)) = surface(move || {
+            scrolled(
+                0,
+                container()
+                    .height(40.0)
+                    .translate(shift)
+                    .background(tint)
+                    .widget_ref(card),
+            )
+        }) else {
+            return;
+        };
+        assert_eq!(card.rect().get_untracked().x, 10.0);
+        asked(&app);
+
+        tint.set(Color::BLACK);
+        app.step();
+        assert_eq!(asked(&app), 0, "still where it was");
+
+        shift.set(Translate::new(0.0, 0.0));
+        app.step();
+        assert_eq!(card.rect().get_untracked().x, 0.0, "and back");
+    }
+
+    /// A spinner beside a ref moves nothing the ref is in: no frame of it
+    /// asks the ref where it is.
+    #[test]
+    fn a_transform_beside_a_ref_asks_nothing() {
+        let card = create_widget_ref();
+        let spin = create_signal(Translate::new(0.0, 0.0));
+        let Some((mut app, _)) = surface(move || {
+            scrolled(
+                0,
+                container()
+                    .layout(Flex::column())
+                    .child(container().height(40.0).widget_ref(card))
+                    .child(container().height(20.0).translate(spin)),
+            )
+        }) else {
+            return;
+        };
+        asked(&app);
+        spin.set(Translate::new(5.0, 0.0));
+        app.step();
+        assert_eq!(asked(&app), 0);
+    }
+
+    /// Two refs side by side share every ancestor but their own: a frame asks
+    /// each of those once, not once for each ref below it.
+    #[test]
+    fn refs_that_share_their_ancestors_ask_each_once() {
+        let asked_for = |refs: usize| {
+            let handles: Vec<WidgetRef> = (0..refs).map(|_| create_widget_ref()).collect();
+            let (mut app, id) = surface(move || {
+                let column = handles
+                    .iter()
+                    .fold(container().layout(Flex::column()), |column, &handle| {
+                        column.child(container().height(20.0).widget_ref(handle))
+                    });
+                scrolled(10, column)
+            })?;
+            asked(&app);
+            scroll_by(&mut app, id, 30.0);
+            Some(asked(&app))
+        };
+        let (Some(one), Some(two)) = (asked_for(1), asked_for(2)) else {
+            return;
+        };
+        assert_eq!(two, one + 1, "the second ref adds only itself");
+    }
+
+    /// A popup anchored to a widget drawn with a transform reads where it is
+    /// as the refs do: as a snapshot, not as a read the debug build reports.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_popup_anchored_to_a_moved_widget_reads_it_as_a_snapshot() {
+        let button = create_untracked_widget_ref();
+        let shift = create_signal(Translate::new(10.0, 0.0));
+        let Some((app, _)) = surface(move || {
+            scrolled(
+                0,
+                container().height(40.0).translate(shift).widget_ref(button),
+            )
+        }) else {
+            return;
+        };
+        let widget = button.widget().expect("laid out");
+        let parent = app.tree.surface_root_of(widget).expect("on a surface");
+        let mut config = crate::surface::PopupConfig::new().anchor_widget(button);
+
+        let before = crate::reactive::diagnostics::report_count();
+        config.resolve_anchor(&app.tree, parent);
+        assert_eq!(crate::reactive::diagnostics::report_count(), before);
+        assert_eq!(config.anchor_rect.x, 10.0, "where it is drawn");
+    }
+
+    /// A ref kept only to name its widget is never asked where it is, and
+    /// still names it.
+    #[test]
+    fn an_untracked_ref_is_asked_nothing_and_still_names_its_widget() {
+        let label = create_untracked_widget_ref();
+        let Some((mut app, id)) =
+            surface(move || scrolled(3, container().height(40.0).widget_ref(label)))
+        else {
+            return;
+        };
+        asked(&app);
+        scroll_by(&mut app, id, 30.0);
+        assert_eq!(asked(&app), 0);
+        assert!(label.widget().is_some(), "it names the widget it is on");
     }
 }

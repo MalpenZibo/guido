@@ -359,7 +359,7 @@ pub mod prelude {
         spawn_surface, surface_handle,
     };
     pub use crate::transform::{Scale, Translate};
-    pub use crate::widget_ref::{WidgetRef, create_widget_ref};
+    pub use crate::widget_ref::{WidgetRef, create_untracked_widget_ref, create_widget_ref};
     pub use crate::widgets::{
         AnyWidget, Border, Color, Container, ContentFit, Control, CornerRadii, Corners, Event,
         EventResponse, FontFamily, FontFeatures, FontStyle, FontWeight, GradientDirection, Image,
@@ -650,10 +650,13 @@ fn process_surface_commands<P: Platform>(
             SurfaceCommand::CreatePopup {
                 id,
                 parent,
-                config,
+                mut config,
                 widget_fn,
             } => {
                 log::info!("Creating popup {:?} anchored to {:?}", id, parent);
+                if let Some(root) = surface_manager.get(parent).map(|p| p.widget_id) {
+                    config.resolve_anchor(tree, root);
+                }
 
                 // Build the widget tree FIRST: a popup sizes to its content
                 // on a content axis, so the content must exist to be measured

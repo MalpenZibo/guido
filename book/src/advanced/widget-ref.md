@@ -126,6 +126,47 @@ let popup = container()
 # }
 ```
 
+## A Ref That Only Names Its Widget
+
+Keeping a ref's bounds costs a little on every frame that moves anything — a
+scroll, a layout, a transform — because each tracked ref is asked where it now
+is. A frame that only repaints, a hover fade or a blinking caret, asks nobody.
+A ref that is never read for its bounds does not need that: one that anchors a
+popup or moves the keyboard only names its widget. Make it with
+`create_untracked_widget_ref()`:
+
+```rust,no_run
+# extern crate guido;
+use guido::prelude::*;
+
+fn label_with_tooltip(bar: SurfaceId, title: String) -> Container {
+    let anchor = create_untracked_widget_ref();
+    let open = std::cell::Cell::new(None::<PopupHandle>);
+    container()
+        .widget_ref(anchor)
+        .on_hover(move |hovered| {
+            if let Some(tip) = open.take() {
+                tip.close();
+            }
+            open.set(hovered.then(|| {
+                let tip = title.clone();
+                spawn_popup(
+                    bar,
+                    PopupConfig::new().anchor_widget(anchor),
+                    move || text(tip.clone()),
+                )
+            }));
+        })
+        .child(text("…"))
+}
+# fn main() {}
+```
+
+`anchor_widget` takes the anchor from the tree when the popup is made, and
+`focus()` and `widget()` answer as they do for any ref. `rect()` and
+`layout_rect()` are the only things an untracked ref does not keep, and asking
+one for them is a mistake a debug build stops at.
+
 ## Moving the Keyboard
 
 Attach the ref to the widget that takes focus — a `text_input`, or a container
@@ -205,5 +246,5 @@ have direct layout support instead:
 ## Edge Cases
 
 - **Before first layout**: The signal returns `Rect::default()` (all zeros)
-- **Widget removal**: The registry entry is automatically cleaned up
+- **Widget removal**: The registry entry is automatically cleaned up, and `widget()` answers `None`
 - **Cross-surface reads**: Works naturally since all surfaces share the main thread. Surface B may read a one-frame-old value if it renders before surface A

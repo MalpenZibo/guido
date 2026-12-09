@@ -7346,3 +7346,61 @@ fn a_repainting_shape_damages_the_fringe_of_its_edge() {
         );
     }
 }
+
+/// A popup anchored to a widget opens where the widget is drawn when it is
+/// made — scrolled with its list — and a ref that names nothing leaves the
+/// rect it was given in charge.
+#[test]
+fn a_popup_anchored_to_a_widget_opens_where_it_is_drawn() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let entry = create_untracked_widget_ref();
+    let parent = app.surface(SurfaceConfig::new().width(200).height(200), move || {
+        container()
+            .width(200.0)
+            .height(200.0)
+            .scroll(Scroll::vertical())
+            .child(
+                container()
+                    .layout(Flex::column())
+                    .child(container().height(100.0))
+                    .child(container().width(60.0).height(40.0).widget_ref(entry))
+                    .child(container().height(300.0)),
+            )
+    });
+    app.configure(parent, 200, 200, 1.0);
+    app.step();
+    let now = Instant::now();
+    app.event_at(parent, Event::mouse_enter(100.0, 100.0), now);
+    app.event_at(
+        parent,
+        Event::scroll(100.0, 100.0, 0.0, 30.0, ScrollSource::Wheel),
+        now,
+    );
+    app.step();
+
+    let anchored = spawn_popup(
+        parent,
+        PopupConfig::new().width(80).height(40).anchor_widget(entry),
+        container,
+    );
+    let given = Rect::new(5.0, 5.0, 10.0, 10.0);
+    let unattached = spawn_popup(
+        parent,
+        PopupConfig::new()
+            .width(80)
+            .height(40)
+            .anchor_rect(given)
+            .anchor_widget(create_untracked_widget_ref()),
+        container,
+    );
+    app.step();
+
+    assert_eq!(
+        app.popup_anchor_rect(anchored.id()),
+        Some(Rect::new(0.0, 70.0, 60.0, 40.0)),
+        "where the scrolled entry is drawn"
+    );
+    assert_eq!(app.popup_anchor_rect(unattached.id()), Some(given));
+}
