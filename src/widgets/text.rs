@@ -508,11 +508,16 @@ impl Widget for Text {
         );
 
         // Told only by the layout that places the text: a measure asks the
-        // size of one it may lay out in other room.
-        if let Some(cut) = self.cut.get()
-            && ctx.placing()
-        {
-            cut.set(measured.cut);
+        // size of one it may lay out in other room. A measure that finds the
+        // cut changed says its answer belongs to its own pass, or the layout
+        // after it would take that answer from the cache and never say so; a
+        // cut that did not change leaves the two passes sharing it.
+        if let Some(cut) = self.cut.get() {
+            if ctx.placing() {
+                cut.set(measured.cut);
+            } else if ctx.measuring() && cut.get_untracked() != measured.cut {
+                ctx.answer_depends_on_the_pass();
+            }
         }
 
         // The box ends on the lines it was told to, and the glyphs stay where
@@ -977,6 +982,29 @@ mod tests {
         measured(&mut tree, root, 100_000.0);
         assert!(!cut.get_untracked(), "the whole text fits a box this wide");
         assert_eq!(writes.get_untracked(), after_cut + 1);
+    }
+
+    /// A content-sized surface measures its content and then lays it out at
+    /// the size it measured: the layout after the measure says the text was
+    /// cut, though the measure, which says nothing, asked the same question.
+    #[test]
+    fn a_layout_after_a_measure_says_the_text_was_cut() {
+        let label = Text::new(OVERLONG)
+            .max_lines(2)
+            .overflow(TextOverflow::Ellipsis);
+        let cut = label.cut();
+        let mut tree = Tree::new();
+        let root = tree.register(Box::new(container().width(300.0).height(60.0).child(label)));
+        tree.with_widget_mut(root, |w, id, t| w.register_children(t, id));
+
+        let room = Constraints::new(0.0, 0.0, 400.0, 600.0);
+        let natural = tree.measure_widget(root, room).expect("measured");
+        assert!(!cut.get_untracked(), "a measure is not a placement");
+        jobs::pump_and_layout(&mut tree, root, Constraints::tight(natural));
+        assert!(
+            cut.get_untracked(),
+            "the layout after it places the text cut"
+        );
     }
 
     /// Only the layout that places the text says whether it was cut. A
