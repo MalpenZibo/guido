@@ -3205,8 +3205,8 @@ impl Tree {
     }
 
     /// How many widgets have been asked where they are drawn for a
-    /// `WidgetRef` since the last call.
-    #[cfg(test)]
+    /// `WidgetRef` since the last call. Read by `Headless`'s tests.
+    #[cfg(all(test, feature = "testing"))]
     pub(crate) fn take_placements_asked(&self) -> usize {
         self.placements_asked.replace(0)
     }
