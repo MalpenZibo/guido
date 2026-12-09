@@ -591,7 +591,16 @@ impl Renderer {
         self.layer_textures
             .begin_frame(&self.device, &self.image_quad_renderer, frame, scale);
 
-        self.prepare_layers(frame);
+        // One encoder for the frame, made before anything is prepared: the
+        // texts it turns and frosts are drawn into their textures in passes of
+        // it, so however many there are the frame submits once (#1004).
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Renderer Encoder"),
+            });
+
+        self.prepare_layers(&mut encoder, frame);
 
         // A backdrop effect reads pixels already drawn, which a pass cannot do
         // to its own attachment: the frame goes to an offscreen target and is
@@ -653,12 +662,6 @@ impl Renderer {
                 bytemuck::cast_slice(&self.merge_records),
             );
         }
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Renderer Encoder"),
-            });
 
         // Every layer first, a layer inside another before the one it is in,
         // so each composite samples a texture that is already finished.
@@ -795,11 +798,12 @@ impl Renderer {
                             },
                         );
                     } else if let Some(frost) = command_to_text_backdrop(command, scale) {
-                        // The mask is rasterized and submitted on its own
-                        // encoder, so it is ready by the time this frame's
-                        // encoder reaches the composite.
+                        // The mask is rasterized in a pass of this frame's
+                        // encoder, recorded ahead of the composite that
+                        // samples it.
                         if let Some(view) =
-                            self.text_mask.mask(&self.device, &self.queue, &frost.spec)
+                            self.text_mask
+                                .mask(&self.device, &self.queue, encoder, &frost.spec)
                         {
                             self.backdrop.push(
                                 scene,
@@ -879,8 +883,10 @@ impl Renderer {
     /// left empty: nothing of its content is drawn.
     ///
     /// Uploads cannot happen inside a render pass, so all shaping, atlas
-    /// packing and buffer writes are done here and the pass only issues draws.
-    fn prepare_layers(&mut self, frame: &FlatFrame<'_>) {
+    /// packing and buffer writes are done here and the pass only issues draws;
+    /// the texts the frame turns are drawn into their textures here too, in
+    /// passes of `encoder` ahead of it.
+    fn prepare_layers(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &FlatFrame<'_>) {
         let FlatFrame { layers, passes, .. } = *frame;
 
         self.shape_instance_buf.clear();
@@ -921,6 +927,7 @@ impl Renderer {
             let unsettled = self.image_quad_renderer.unsettled();
             for group in pass.groups.clone() {
                 let prepared = self.prepare_group(
+                    encoder,
                     frame,
                     group,
                     target,
@@ -941,7 +948,8 @@ impl Renderer {
         // Then the surface's own.
         let surface = (self.screen_width, self.screen_height);
         for group in frame.surface_start()..layers.len() {
-            let prepared = self.prepare_group(frame, group, 0, surface, &mut next_text_slot);
+            let prepared =
+                self.prepare_group(encoder, frame, group, 0, surface, &mut next_text_slot);
             self.prepared_layers.push(prepared);
         }
 
@@ -961,6 +969,7 @@ impl Renderer {
     /// pixels, is `screen`.
     fn prepare_group(
         &mut self,
+        encoder: &mut wgpu::CommandEncoder,
         frame: &FlatFrame<'_>,
         index: usize,
         target: usize,
@@ -1047,6 +1056,7 @@ impl Renderer {
                 self.text_quad_renderer.prepare(
                     &self.device,
                     &self.queue,
+                    encoder,
                     &self.text_entry_buf,
                     transformed,
                     scale,
