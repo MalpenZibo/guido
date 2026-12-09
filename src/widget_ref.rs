@@ -182,16 +182,21 @@ pub(crate) fn register_widget_ref(id: WidgetId, widget_ref: WidgetRef) {
 /// drawn in `tree`, and where they were laid out.
 ///
 /// Entries whose widget no longer exists in the tree are removed (GC).
-/// Called once per surface on every frame that reaches layout, whether or not
-/// anything was laid out — a scroll or a transform's animation frame moves a
-/// widget without a layout. Only the widgets a ref points at, and their
-/// ancestors, are asked where they are, each once however many refs are below
-/// it; a rect that did not move writes nothing, because a signal set to the
-/// value it holds notifies nobody.
+/// Called once per surface on every frame that reaches layout, and does
+/// nothing unless something may have moved since it last ran — a layout, a
+/// scroll, a transform, a widget arriving or leaving; see
+/// [`Tree::note_placements_moved`]. A frame that only repaints asks nobody.
+/// Only the widgets a ref points at, and their ancestors, are asked
+/// where they are, each once however many refs are below it; a rect that did
+/// not move writes nothing, because a signal set to the value it holds
+/// notifies nobody.
 ///
 /// The placements are read as a snapshot: no reactive scope is open here, and
 /// none is wanted.
 pub(crate) fn update_widget_refs(tree: &Tree) {
+    if !tree.take_placements_moved() {
+        return;
+    }
     crate::reactive::diagnostics::snapshot_zone(|| {
         with_app_state(|app| {
             let mut placed = tree.ref_placements();

@@ -1261,7 +1261,10 @@ pub trait Widget {
     /// Asked only for the widgets a [`WidgetRef`](crate::widget_ref::WidgetRef)
     /// points at and their ancestors, whenever a frame may have moved them, so
     /// that [`WidgetRef::rect`](crate::widget_ref::WidgetRef::rect) is where
-    /// the widget is drawn.
+    /// the widget is drawn. What says a frame may have is the carry a widget
+    /// publishes from [`refresh_paint_bounds`](Self::refresh_paint_bounds):
+    /// a widget that answers this has to publish the same transform and
+    /// scroll there, or a ref in it stops following it.
     #[doc(hidden)]
     fn placement(&self, tree: &Tree, id: WidgetId) -> Placement {
         let _ = (tree, id);

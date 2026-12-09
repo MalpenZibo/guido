@@ -2241,8 +2241,10 @@ mod the_device_it_holds {
 mod what_a_frame_asks_of_its_refs {
     use super::*;
     use crate::layout::Flex;
+    use crate::reactive::{RwSignal, create_signal};
+    use crate::transform::Translate;
     use crate::widget_ref::{WidgetRef, create_widget_ref};
-    use crate::widgets::{Container, Scroll, ScrollSource, container};
+    use crate::widgets::{Color, Container, Scroll, ScrollSource, container};
 
     /// `inner` at the bottom of `depth` plain containers, in a 200x200
     /// scroller over 400 of content.
@@ -2282,6 +2284,87 @@ mod what_a_frame_asks_of_its_refs {
 
     fn asked(app: &Headless) -> usize {
         app.tree.take_placements_asked()
+    }
+
+    /// A hover fade repaints a row and moves nothing: nobody is asked where
+    /// they are. A scroll moves every row, and the ref follows it.
+    #[test]
+    fn a_frame_that_moves_nothing_asks_no_ref_where_it_is() {
+        let card = create_widget_ref();
+        let tint: RwSignal<Color> = create_signal(Color::WHITE);
+        let Some((mut app, id)) = surface(move || {
+            scrolled(
+                3,
+                container().height(40.0).background(tint).widget_ref(card),
+            )
+        }) else {
+            return;
+        };
+        asked(&app);
+
+        tint.set(Color::BLACK);
+        app.step();
+        assert_eq!(asked(&app), 0, "a colour moves nothing");
+        assert_eq!(card.rect().get_untracked().y, 100.0);
+
+        scroll_by(&mut app, id, 30.0);
+        assert!(asked(&app) > 0, "a scroll moves it");
+        assert_eq!(card.rect().get_untracked().y, 70.0);
+    }
+
+    /// A transform that goes back to none moves the widget as surely as one
+    /// that leaves it, and a widget that stays transformed while its colour
+    /// changes moves nowhere.
+    #[test]
+    fn a_ref_follows_a_transform_there_and_back() {
+        let card = create_widget_ref();
+        let shift = create_signal(Translate::new(10.0, 0.0));
+        let tint: RwSignal<Color> = create_signal(Color::WHITE);
+        let Some((mut app, _)) = surface(move || {
+            scrolled(
+                0,
+                container()
+                    .height(40.0)
+                    .translate(shift)
+                    .background(tint)
+                    .widget_ref(card),
+            )
+        }) else {
+            return;
+        };
+        assert_eq!(card.rect().get_untracked().x, 10.0);
+        asked(&app);
+
+        tint.set(Color::BLACK);
+        app.step();
+        assert_eq!(asked(&app), 0, "still where it was");
+
+        shift.set(Translate::new(0.0, 0.0));
+        app.step();
+        assert_eq!(card.rect().get_untracked().x, 0.0, "and back");
+    }
+
+    /// A spinner beside a ref moves nothing the ref is in: no frame of it
+    /// asks the ref where it is.
+    #[test]
+    fn a_transform_beside_a_ref_asks_nothing() {
+        let card = create_widget_ref();
+        let spin = create_signal(Translate::new(0.0, 0.0));
+        let Some((mut app, _)) = surface(move || {
+            scrolled(
+                0,
+                container()
+                    .layout(Flex::column())
+                    .child(container().height(40.0).widget_ref(card))
+                    .child(container().height(20.0).translate(spin)),
+            )
+        }) else {
+            return;
+        };
+        asked(&app);
+        spin.set(Translate::new(5.0, 0.0));
+        app.step();
+        assert_eq!(asked(&app), 0);
     }
 
     /// Two refs side by side share every ancestor but their own: a frame asks

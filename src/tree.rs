@@ -924,7 +924,14 @@ pub struct Tree {
     cursor_under_the_point: Prop<CursorIcon>,
     /// Who the pointer still owes an event to. See [`PointerRecord`].
     pointer: PointerRecord,
-    /// Where each widget the last pass over the refs asked about stands.
+    /// Whether anything may have moved where a widget is drawn since the
+    /// refs were last brought up to date: a layout that moved or resized a
+    /// widget, a scroll, a transform, a widget arriving or leaving. A frame
+    /// that only repaints — a hover fade, a caret — leaves it down, and the
+    /// refs are not asked.
+    placements_moved: std::cell::Cell<bool>,
+    /// Where each widget the last pass over the refs asked about stands: the
+    /// widgets a tracked ref is in, whose transform or scroll moves one.
     /// Emptied at the start of each pass, which keeps its room.
     ref_placements: std::cell::RefCell<rustc_hash::FxHashMap<WidgetId, OnSurface>>,
     /// How many widgets have been asked where they are drawn for a
@@ -1011,6 +1018,7 @@ impl Tree {
             drag_claimed_by_a_scroller: false,
             cursor_under_the_point: Prop::Unset,
             pointer: PointerRecord::default(),
+            placements_moved: std::cell::Cell::new(true),
             ref_placements: std::cell::RefCell::default(),
             #[cfg(test)]
             placements_asked: std::cell::Cell::new(0),
@@ -1266,6 +1274,7 @@ impl Tree {
         self.tab_stops.remove(&id);
         self.declared_visible.remove(&id);
         self.positions.remove(&id);
+        self.note_placements_moved();
         self.merge_reaches.remove(&id);
         self.carries.remove(&id);
 
@@ -1754,6 +1763,13 @@ impl Tree {
             self.expand_damage_rect(root, vacated);
         }
         self.dense[idx].own_paint_reach = reach;
+        // Drawn somewhere else, and everything in it with it — which matters
+        // to a ref only if one is in it.
+        if (carry.drawn, carry.scroll) != (had_carry.drawn, had_carry.scroll)
+            && self.ref_placements.borrow().contains_key(&id)
+        {
+            self.note_placements_moved();
+        }
         if carry != had_carry {
             if carry == Carry::NONE {
                 self.carries.remove(&id);
@@ -2210,7 +2226,11 @@ impl Tree {
     /// elsewhere without moving it, and a hover worked out again from where
     /// it was drawn would take itself back on the next frame and give itself
     /// back on the one after, for as long as the pointer rests there.
+    ///
+    /// What moved under the pointer moved under every `WidgetRef` too, and
+    /// they are told whether or not the pointer is there.
     pub(crate) fn mark_hover_stale(&mut self, id: WidgetId) {
+        self.note_placements_moved();
         if self.hover_can_go_stale()
             && let Some(root) = self.surface_root_of(id)
         {
@@ -3163,6 +3183,17 @@ impl Tree {
     // Surface-relative position
     // -------------------------------------------------------------------------
 
+    /// Say that where some widget is drawn may have moved.
+    pub(crate) fn note_placements_moved(&self) {
+        self.placements_moved.set(true);
+    }
+
+    /// Whether anything may have moved since the last time this was asked —
+    /// and, asked, nothing has.
+    pub(crate) fn take_placements_moved(&self) -> bool {
+        self.placements_moved.replace(false)
+    }
+
     /// The map a pass over the refs keeps where it placed each widget in,
     /// emptied for the pass.
     pub(crate) fn ref_placements(
@@ -3442,6 +3473,9 @@ impl Tree {
             return;
         }
         let previous_size = self.dense[idx].cached_size;
+        if previous_size.is_some_and(|prev| prev != size) {
+            self.note_placements_moved();
+        }
         if previous_size.is_some_and(|prev| prev != size)
             && let Some((root, vacated)) = self.surface_relative_damage_and_root(id)
         {
@@ -3628,6 +3662,7 @@ impl Tree {
         if self.dense[idx].origin == (x, y) && !slides {
             return;
         }
+        self.note_placements_moved();
         if let Some((root, vacated)) = self.surface_relative_damage_and_root(id) {
             self.expand_damage_rect(root, vacated);
             // A slide is drawn, and hit, where it was: nothing moved under
