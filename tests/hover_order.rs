@@ -282,3 +282,120 @@ fn a_move_into_a_child_is_heard_after_both_enters() {
     moves.sort();
     assert_eq!(moves, ["child move", "parent move"]);
 }
+
+/// A 40×40 pill with a 20×20 badge drawn 30 to the right of its place, so its
+/// right half hangs 10 past the pill's edge — with a container between them
+/// that only lays out, as a row of a pill's content would be.
+fn pill_with_a_badge(heard: &Heard) -> Container {
+    container()
+        .width(40.0)
+        .height(40.0)
+        .background(Color::RED)
+        .on_hover(heard.hover("pill"))
+        .child(
+            container().child(
+                square(heard, "badge", Color::BLUE)
+                    .width(20.0)
+                    .height(20.0)
+                    .translate(Translate::new(30.0, 0.0)),
+            ),
+        )
+}
+
+/// Hover follows the tree, as the DOM's `:hover` and `mouseenter` and GTK 4's
+/// crossings do: the pointer on the part of a child that hangs outside its
+/// parent is on the parent too, and the parent is entered first (#1002).
+#[test]
+fn the_pointer_on_a_childs_overhang_is_on_the_parent_too() {
+    let heard = Heard::default();
+    let mut h = Harness::laid_out(pill_with_a_badge(&heard), 200.0, 100.0);
+
+    h.send(Event::mouse_move(45.0, 10.0));
+    assert_eq!(
+        heard.take(),
+        [("pill", true), ("badge", true)],
+        "straight onto the overhang: the pill is entered, and first"
+    );
+
+    h.send(Event::mouse_move(10.0, 30.0));
+    assert_eq!(
+        heard.take(),
+        [("badge", false)],
+        "into the pill past the badge: the pill never left"
+    );
+
+    h.send(Event::mouse_move(45.0, 10.0));
+    assert_eq!(
+        heard.take(),
+        [("badge", true)],
+        "back out onto the overhang"
+    );
+
+    h.send(Event::mouse_move(100.0, 10.0));
+    assert_eq!(
+        heard.take(),
+        [("badge", false), ("pill", false)],
+        "off both, the badge first"
+    );
+}
+
+/// What a pill clips away is not drawn, and the pointer there is on nothing.
+#[test]
+fn the_pointer_on_an_overhang_its_parent_clips_away_is_on_neither() {
+    let heard = Heard::default();
+    let mut h = Harness::laid_out(
+        pill_with_a_badge(&heard).overflow(Overflow::Hidden),
+        200.0,
+        100.0,
+    );
+
+    h.send(Event::mouse_move(45.0, 10.0));
+    assert_eq!(heard.take(), [], "nothing is drawn there");
+
+    h.send(Event::mouse_move(35.0, 10.0));
+    assert_eq!(
+        heard.take(),
+        [("pill", true), ("badge", true)],
+        "on the part of the badge inside the pill"
+    );
+
+    h.send(Event::mouse_move(45.0, 10.0));
+    assert_eq!(
+        heard.take(),
+        [("badge", false), ("pill", false)],
+        "and off it again, past the clip"
+    );
+}
+
+/// A field that drag-selects takes every move until the button comes up,
+/// wherever the pointer goes. Taking it there does not put the pointer on the
+/// field, nor on the pill around it.
+#[test]
+fn a_drag_held_by_a_child_does_not_keep_the_pointer_on_its_parent() {
+    let heard = Heard::default();
+    let mut h = Harness::laid_out(
+        container()
+            .width(120.0)
+            .height(40.0)
+            .background(Color::RED)
+            .on_hover(heard.hover("pill"))
+            .child(text_input(create_signal(String::from("some words")))),
+        400.0,
+        100.0,
+    );
+
+    h.send(Event::mouse_move(10.0, 10.0));
+    h.send(Event::mouse_down(10.0, 10.0, MouseButton::Left));
+    assert_eq!(
+        heard.take(),
+        [("pill", true)],
+        "the setup presses the field"
+    );
+
+    h.send(Event::mouse_move(300.0, 10.0));
+    assert_eq!(
+        heard.take(),
+        [("pill", false)],
+        "dragged off both: the field took the move, and the pill was still left"
+    );
+}

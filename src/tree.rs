@@ -2308,11 +2308,12 @@ impl Tree {
     /// Owe `callback` the hover `id` just took on, until the dispatch carrying
     /// the event returns.
     ///
-    /// The walk visits a parent before its children and the sibling drawn on
-    /// top first, which is neither order a hover callback is owed in. So the
-    /// state changes where the walk finds it and the callback waits: when the
-    /// dispatch returns, [`Self::deliver_pointer_calls`] says every leave
-    /// before any enter (#657).
+    /// The walk settles a container's hover after its children's — only they
+    /// can say the pointer is on one hanging outside it — and visits the
+    /// sibling drawn on top first, which is neither order a hover callback is
+    /// owed in. So the state changes where the walk finds it and the callback
+    /// waits: when the dispatch returns, [`Self::deliver_pointer_calls`] says
+    /// every leave before any enter (#657).
     ///
     /// A widget whose hover flips back within the same event — a scroller
     /// taking back a press its child had just been told about — changed
@@ -2875,7 +2876,7 @@ impl Tree {
 
     /// A widget's bounds grown by its paint reach, side by side: where it can
     /// draw, from one lookup.
-    fn drawn_bounds(&self, id: WidgetId) -> Option<Rect> {
+    pub(crate) fn drawn_bounds(&self, id: WidgetId) -> Option<Rect> {
         let idx = self.get_dense_index(id)?;
         let slot = &self.dense[idx];
         let size = slot.cached_size?;

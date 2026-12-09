@@ -139,7 +139,10 @@ something to declare. A sibling the point is covered from is told what a point
 clipped away tells it: its hover falls, and a press it holds keeps the
 position for its drag and its release, without the hover or the click. The
 cursor and the hover follow the same walk, so they agree with the click about
-which widget is under the pointer.
+which widget is innermost under the pointer. Above it they part on one point:
+a container is hovered while the pointer is on a child of it that hangs past
+its edge, as under CSS `:hover`, but a press, a click and a cursor there are
+the child's, and the container's own only inside its shape.
 
 ## Hit Testing
 

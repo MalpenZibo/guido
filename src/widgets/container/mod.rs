@@ -1498,11 +1498,15 @@ impl Container {
     }
 
     /// Called with `true` when the pointer comes over the container and
-    /// `false` when it leaves — including when a scroll or a layout moves
-    /// what is under a still pointer, once the frame that moved it has been
-    /// drawn (#842). An animation that only draws a box elsewhere — a
-    /// transform, a slide — is followed at the next pointer event; one that
-    /// changes a size is a layout, and is followed as one.
+    /// `false` when it leaves. The pointer is over the container while it is
+    /// inside the container's shape, or on a child that takes the pointer
+    /// wherever that child is drawn, partly outside the container included,
+    /// as under CSS `:hover` (#1002). The hover follows the pointer even when
+    /// a scroll or a layout moves what is under a still pointer, once the
+    /// frame that moved it has been drawn (#842). An animation that only
+    /// draws a box elsewhere — a transform, a slide — is followed at the next
+    /// pointer event; one that changes a size is a layout, and is followed as
+    /// one.
     ///
     /// A callback that takes the container from under a pointer resting on it
     /// — makes it smaller, or shows something on top of it — is answered once
@@ -2563,7 +2567,7 @@ impl Widget for Container {
             }
         }
 
-        self.track_pointer(tree, id, &hit, &local_event, at);
+        let inside = self.owe_pointer_move(tree, &hit, &local_event);
 
         // Children are positioned relative to our origin (and to the scroll
         // offset, when we scroll), so their events have to be too.
@@ -2626,6 +2630,18 @@ impl Widget for Container {
             (response != EventResponse::Ignored).then_some((index, response))
         });
         let answered = stopped_at.map_or(EventResponse::Ignored, |(_, response)| response);
+        // The point is on a child that answered for it where the child is
+        // drawn — not one a press holds, which answers a drag wherever it goes,
+        // nor through a point clipped away or covered, which only a press
+        // reaches.
+        let on_a_child = stopped_at.is_some_and(|(index, _)| {
+            self.interaction.is_some()
+                && !tree.withholding()
+                && child_event.coords().is_some_and(|at| {
+                    tree.drawn_bounds(children[index])
+                        .is_some_and(|drawn| drawn.contains(at.x, at.y))
+                })
+        });
         // What it covers may still be owed this event: hovered by the last
         // one, or held by the press. It is told what a point clipped away
         // tells — that the pointer is nowhere it can see — so its hover falls,
@@ -2645,6 +2661,10 @@ impl Widget for Container {
         if let Some(was) = withheld {
             tree.end_withholding(was);
         }
+
+        // Before anything below can return: a child taking the move must not
+        // keep this container from tracking its own hover.
+        self.track_pointer(tree, id, &hit, &local_event, on_a_child, inside, at);
 
         // After the children, so that a scroller inside this one claims the
         // finger first — and whether or not one of them took the move, because

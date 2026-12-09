@@ -15,7 +15,8 @@
 //! Direction stops being a property of the mechanism and becomes only how a
 //! control notices:
 //!
-//! - **hover, press** — the pointer is inside my bounds
+//! - **hover** — the pointer is inside my bounds, or on a control inside me
+//! - **press** — the pointer is down inside my bounds
 //! - **focus** — the focus is inside my subtree
 //!
 //! Which is what makes the case that had no answer work: a label reacting to
@@ -26,10 +27,10 @@
 //! # Nesting scopes resolution, not state
 //!
 //! Every control notices its own state independently: a list row is hovered
-//! because the pointer is inside the row, full stop, even when the pointer is
-//! over a button nested in it. What the nested control changes is only *who a
-//! descendant asks* — the label inside the button asks the button, not the
-//! row. The other reading, where a nested control blocks the outer one, would
+//! because the pointer is inside the row, or on a button nested in it, even
+//! one drawn hanging past the row's edge. What the nested control changes is
+//! only *who a descendant asks* — the label inside the button asks the button,
+//! not the row. The other reading, where a nested control blocks the outer one, would
 //! switch the row's highlight off while the pointer is plainly still on it.
 
 use crate::reactive::focus::focus_path;
