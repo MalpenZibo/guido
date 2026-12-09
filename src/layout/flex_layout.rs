@@ -2248,4 +2248,79 @@ mod tests {
             );
         }
     }
+
+    /// A row both too short for its children and deeper than one of them
+    /// takes room from that child and stretches it, and places it once: read
+    /// at the length it keeps, since the stretch has yet to say how deep.
+    #[test]
+    fn a_row_that_shares_and_stretches_a_child_places_it_once() {
+        let (shallow, a) = counted(80.0, 20.0, 10.0);
+        let (deep, b) = counted(80.0, 20.0, 30.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .layout(Flex::row())
+                .child(shallow)
+                .child(deep),
+        );
+        placed_once_a_pass(&mut tree, root, &[&a, &b]);
+
+        let shallow = bounds_of(&tree, tree.get_children(root)[0]);
+        assert_eq!((shallow.width, shallow.height), (50.0, 30.0));
+    }
+
+    /// A row whose depth is fixed knows it before any child is laid out, so
+    /// a child it takes room from is placed at the length it keeps without
+    /// being read there first: read once at its whole length, placed once.
+    #[test]
+    fn a_row_of_fixed_depth_places_a_child_it_shrinks_without_reading_it_there() {
+        let (first, a) = counted(80.0, 20.0, 10.0);
+        let (second, b) = counted(80.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .height(20.0)
+                .layout(Flex::row())
+                .child(first)
+                .child(second),
+        );
+        for counts in [&a, &b] {
+            counts.reset();
+        }
+        for id in tree.get_children(root).to_vec() {
+            tree.mark_needs_layout(id);
+        }
+        frame(&mut tree, root);
+        for counts in [&a, &b] {
+            assert_eq!(
+                (counts.placed.get(), counts.ran.get()),
+                (1, 2),
+                "read at its whole length, placed at what it keeps"
+            );
+        }
+    }
+
+    /// The gaps a row keeps after taking room from its children are still
+    /// one between each two, so a fill child beside them gets nothing.
+    #[test]
+    fn a_fill_child_beside_a_row_too_short_gets_no_room() {
+        let (first, _) = counted(80.0, 20.0, 10.0);
+        let (second, _) = counted(80.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .layout(Flex::row().spacing(10.0))
+                .child(first)
+                .child(second)
+                .child(container().width(fill())),
+        );
+        let fill = tree.get_children(root)[2];
+        assert_eq!(bounds_of(&tree, fill).width, 0.0);
+    }
 }

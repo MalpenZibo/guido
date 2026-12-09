@@ -118,6 +118,57 @@ fn a_child_read_twice_a_pass_keeps_both_answers() {
     assert_eq!(runs.get(), 0, "the settled child was read again");
 }
 
+/// Reads its first child under each of `reads` in turn, then places it under
+/// the first.
+struct ReadsInTurn(Vec<Constraints>);
+
+impl Layout for ReadsInTurn {
+    fn layout(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        children: &[WidgetId],
+        _constraints: Constraints,
+        _origin: (f32, f32),
+    ) -> Size {
+        let child = children[0];
+        for &read in &self.0 {
+            ctx.measure_child(child, read);
+        }
+        ctx.layout_child(child, self.0[0]).unwrap_or_default()
+    }
+}
+
+/// The two reads a widget keeps are the two last asked for: a read answered
+/// by the older of them keeps it past the next one under other constraints.
+#[test]
+fn a_child_keeps_the_two_reads_last_asked_for() {
+    let runs = Rc::new(Cell::new(0));
+    let (a, b, c) = (
+        Constraints::new(0.0, 0.0, 100.0, 100.0),
+        Constraints::new(0.0, 0.0, 50.0, 100.0),
+        Constraints::new(0.0, 0.0, 25.0, 100.0),
+    );
+    let row = container().layout(ReadsInTurn(vec![a, b, a, c, a])).child(
+        container()
+            .layout(Counted(runs.clone()))
+            .child(container().width(40.0).height(10.0)),
+    );
+    let mut h = Harness::laid_out(row, 400.0, 100.0);
+    // a, b and c each run once as reads; the second a is answered by the
+    // older read, which c then does not push out; and the placement runs.
+    assert_eq!(runs.get(), 4, "in a layout");
+
+    // The same in a measure, which keeps reads of its own once something
+    // below has changed.
+    runs.set(0);
+    let root = h.root;
+    let child = h.tree.get_children(root)[0];
+    h.tree.mark_needs_layout(child);
+    h.tree
+        .measure_widget(root, Constraints::new(0.0, 0.0, 400.0, 100.0));
+    assert_eq!(runs.get(), 4, "in a measure");
+}
+
 /// Reads its child in all the room there is, then places it in 100.
 struct NarrowAfterReading;
 
