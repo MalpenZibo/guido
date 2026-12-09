@@ -141,9 +141,9 @@ container().control()
 
 Everything inside asks the same question — *is my control in this state?* —
 whatever the state is. Direction stops being part of the mechanism and becomes
-only how the control notices: the pointer is inside its bounds, the focus is
-inside its subtree. Which is what makes the case above work at all — the focus
-is in a *sibling*, and both belong to the same unit.
+only how the control notices: the pointer is inside its bounds or on a control
+inside it, the focus is inside its subtree. Which is what makes the case above
+work at all — the focus is in a *sibling*, and both belong to the same unit.
 
 `control()` is rarely written by hand. Anything the pointer can act on is a
 unit by necessity, so `on_click`, `on_hover`, `on_scroll`, `scroll`,
@@ -170,9 +170,10 @@ image("./power.svg").tint(theme.weak).when_disabled(|s| s.tint(theme.dim))
 ### Nesting scopes resolution, not state
 
 Every control notices its own state independently: a list row is hovered
-because the pointer is inside the row, even when the pointer is over a button
-nested in it. What the nested control changes is only *who a descendant asks* —
-the label inside the button asks the button, not the row.
+because the pointer is inside the row, or on a button nested in it — even one
+drawn hanging past the row's edge (#1002). What the nested control changes is
+only *who a descendant asks* — the label inside the button asks the button, not
+the row.
 
 ### With no control above
 

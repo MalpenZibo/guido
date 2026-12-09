@@ -81,7 +81,8 @@ impl RippleConfig {
 /// promise across two widgets in two files.
 #[derive(Clone, Copy)]
 pub enum StateWhen {
-    /// The pointer is inside the container's shape.
+    /// The pointer is inside the container's shape, or on a child of it that
+    /// takes the pointer, wherever that child is drawn.
     Hovered,
     /// The pointer is down on the container.
     Pressed,

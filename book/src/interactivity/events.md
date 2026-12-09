@@ -82,6 +82,14 @@ container()
 
 The callback receives a boolean indicating hover state.
 
+A container is hovered while the pointer is on it or on a child of it that
+takes the pointer, as an element is under CSS `:hover`. That includes a child
+drawn partly outside the container — a badge hanging off a pill's corner, a box
+moved by a transform: the pointer on the part that hangs out is on the pill as
+well. A container that clips what is inside it hides that part, and the pointer
+there is on neither. A child still holding a drag it started, a field selecting
+text, does not keep the pointer on the container once it is off both.
+
 When one pointer move leaves some containers and enters others, every
 `on_hover(false)` it causes is called before any `on_hover(true)`. Leaves go
 from the innermost container outward, enters from the outermost inward, so the

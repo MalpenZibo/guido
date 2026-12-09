@@ -6,17 +6,23 @@
 //! laid-out bounds *and* their corner radius, so a rounded container does not
 //! answer for the pixels outside its shape.
 //!
-//! Hover is tracked **before** children see the event ([`track_pointer`]),
-//! because a child handling a `MouseMove` must not stop its ancestors from
-//! noticing the pointer passed over them. Everything else is handled after the
-//! children have had their turn ([`handle_own_event`]), so the innermost
-//! interested widget wins.
+//! A move is owed to `on_pointer_move` **before** children see the event
+//! ([`owe_pointer_move`]), so an ancestor hears it before what is inside.
+//!
+//! Hover is tracked **after** the children have had it ([`track_pointer`]):
+//! a container is hovered while the pointer is on a child that takes it, even
+//! one hanging outside its box, as under the DOM's `:hover`, and only the
+//! children can say so. It is tracked before their answer is looked at, so a
+//! child taking a `MouseMove` does not stop its ancestors noticing the pointer.
+//! Everything else is handled after that ([`handle_own_event`]), so the
+//! innermost interested widget wins.
 //!
 //! The hover *state* changes where the walk finds it; `on_hover` and
 //! `on_pointer_move` wait for the dispatch to return, which says every leave
 //! before any enter and the moves after them all ([`Tree::hover_changed`],
 //! [`Tree::pointer_moved`]).
 //!
+//! [`owe_pointer_move`]: Container::owe_pointer_move
 //! [`track_pointer`]: Container::track_pointer
 //! [`handle_own_event`]: Container::handle_own_event
 
@@ -240,17 +246,56 @@ impl Container {
                 || self.draws_its_own_surface(id))
     }
 
-    /// Update hover state and owe the pointer-move callback, before children
-    /// get the event: a child that handles a `MouseMove` must not stop its
-    /// ancestors from tracking their own hover.
+    /// Owe the pointer-move callback a move inside this container, or one
+    /// anywhere while it is pressed, before the children get the event.
+    ///
+    /// A pressed container keeps receiving moves that leave it — that implicit
+    /// capture is what makes dragging work. A move with no position is not one
+    /// of those: there is nowhere to report. Not for a frame working the hover
+    /// out again: the pointer did not move.
+    ///
+    /// Returns whether the point is inside this container's shape, when it had
+    /// to ask, so [`track_pointer`](Self::track_pointer) need not ask again.
+    pub(super) fn owe_pointer_move(
+        &self,
+        tree: &mut Tree,
+        hit: &HitContext,
+        event: &Event,
+    ) -> Option<bool> {
+        if let Event::MouseMove {
+            at: Some(at),
+            recheck: false,
+            ..
+        } = event
+            && let Some(ix) = self.interaction.as_deref()
+            && let Some(ref callback) = ix.on_pointer_move
+        {
+            let inside = hit.contains(Some(*at));
+            if inside || ix.is_pressed() {
+                let local = hit.rebase(*at);
+                tree.pointer_moved(local.x, local.y, callback);
+            }
+            return Some(inside);
+        }
+        None
+    }
+
+    /// Update the hover state once the children have had the event: the
+    /// pointer is on this container when it is inside its shape — `inside`,
+    /// if [`owe_pointer_move`](Self::owe_pointer_move) already asked — or
+    /// when it is on one of them, `on_a_child`, wherever that one is drawn.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn track_pointer(
         &mut self,
         tree: &mut Tree,
         id: WidgetId,
         hit: &HitContext,
         event: &Event,
+        on_a_child: bool,
+        inside: Option<bool>,
         now: EventInstant,
     ) {
+        let on_it = |at| on_a_child || inside.unwrap_or_else(|| hit.contains(at));
         let has_animated = self.has_animated_state_properties();
         // Read before the mutable borrow: cancelling a ripple below needs it.
         let ripple_config = self.interaction.as_ref().and_then(|ix| ix.ripple_config());
@@ -281,7 +326,7 @@ impl Container {
                     tree.hover_changed(id, false, callback);
                 }
             }
-            Event::MouseEnter { at } if hit.contains(*at) && !ix.is_hovered() => {
+            Event::MouseEnter { at } if !ix.is_hovered() && on_it(*at) => {
                 ix.set_flag(InteractionFlags::HOVERED, true);
                 if ix.declares(|w| matches!(w, StateWhen::Hovered)) {
                     request_repaint(id);
@@ -290,28 +335,10 @@ impl Container {
                     tree.hover_changed(id, true, callback);
                 }
             }
-            Event::MouseMove { at, recheck, .. } => {
-                // A pressed container keeps receiving moves that leave it —
-                // that implicit capture is what makes dragging work. A move
-                // with no position is not one of those: there is nowhere to
-                // report, so the callback is not called and the hover below
-                // simply falls.
-                // One question, asked once and answered twice below.
-                let inside = hit.contains(*at);
-
-                // Not for a frame working the hover out again: the pointer
-                // did not move.
-                if let Some(ref callback) = ix.on_pointer_move
-                    && !recheck
-                    && (inside || ix.is_pressed())
-                    && let Some(at) = at
-                {
-                    let local = hit.rebase(*at);
-                    tree.pointer_moved(local.x, local.y, callback);
-                }
-
+            Event::MouseMove { at, .. } => {
+                // A move with no position is on nothing, so the hover falls.
                 let was_hovered = ix.is_hovered();
-                ix.set_flag(InteractionFlags::HOVERED, inside);
+                ix.set_flag(InteractionFlags::HOVERED, on_it(*at));
 
                 // Dragging off the container abandons the press. Only leaving
                 // the whole surface used to say so, which left a ripple
@@ -371,7 +398,7 @@ impl Container {
         }
 
         match local {
-            // Hover was tracked before the children ran. Returning Ignored
+            // Hover was tracked once the children had it. Returning Ignored
             // here is deliberate: a hover change must not stop sibling
             // containers from tracking their own.
             Event::MouseEnter { .. } | Event::MouseMove { .. } => {}
