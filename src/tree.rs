@@ -134,8 +134,8 @@ struct Slot {
     /// measure answers can change with what changed it.
     measured: Option<CachedLayout>,
     /// What the last run for a size alone — under
-    /// [`LayoutCtx::measure_child`] — was asked for and answered, one for
-    /// each pass: a content-sized surface measures with no maximum on its
+    /// [`LayoutCtx::measure_child`] — was asked for and answered, kept apart
+    /// for each pass: a content-sized surface measures with no maximum on its
     /// content axis and lays out with one, so a read asks other constraints
     /// in each, and one entry for the two had each evict the other.
     ///
@@ -146,9 +146,15 @@ struct Slot {
     /// Flutter keeps a box's dry layouts apart from its layout for the same
     /// reason. Withdrawn when the widget is marked, as the measure's is.
     ///
+    /// The last two reads in each pass, the latest first: a layout may read a
+    /// child under two constraints on every pass — a flex too short for its
+    /// children reads one at its whole length to find that out, and again at
+    /// the length it keeps — and one entry for the two had each evict the
+    /// other. Taffy keeps several measures a node for the same reason.
+    ///
     /// Boxed, because every widget pays for a field of the slot and only what
     /// a layout reads before it places ever fills this one.
-    sized: Option<Box<[Option<CachedLayout>; 2]>>,
+    sized: Option<Box<[[Option<CachedLayout>; 2]; 2]>>,
     /// Which pass last ran this widget's layout, and so placed what is below
     /// it where it is now. A layout's answer stands only with its placement:
     /// a measure that runs after it moves the children, and a layout at the
@@ -249,7 +255,7 @@ impl Slot {
         for sized in self
             .sized
             .iter_mut()
-            .flat_map(|sized| sized.iter_mut().flatten())
+            .flat_map(|sized| sized.iter_mut().flatten().flatten())
         {
             sized.withdrawn = true;
         }
@@ -267,15 +273,35 @@ impl Slot {
         match kept {
             Kept::Laid => self.laid_out,
             Kept::Measured => self.measured,
-            Kept::LaidSize => self
-                .sized
-                .as_ref()
-                .and_then(|sized| sized[LayoutPass::Layout.index()]),
-            Kept::MeasuredSize => self
-                .sized
-                .as_ref()
-                .and_then(|sized| sized[LayoutPass::Measure.index()]),
+            Kept::LaidSize => self.read(LayoutPass::Layout, 0),
+            Kept::MeasuredSize => self.read(LayoutPass::Measure, 0),
+            Kept::LaidSizeBefore => self.read(LayoutPass::Layout, 1),
+            Kept::MeasuredSizeBefore => self.read(LayoutPass::Measure, 1),
         }
+    }
+
+    /// The read `pass` keeps at `age`: 0 the latest, 1 the one before it.
+    fn read(&self, pass: LayoutPass, age: usize) -> Option<CachedLayout> {
+        self.sized
+            .as_ref()
+            .and_then(|sized| sized[pass.index()][age])
+    }
+
+    /// Say `kept` answered: a read from before the latest one becomes the
+    /// latest, so the two kept are the two last asked for.
+    fn take_answer(&mut self, kept: Kept) {
+        let pass = match kept {
+            Kept::LaidSizeBefore => LayoutPass::Layout,
+            Kept::MeasuredSizeBefore => LayoutPass::Measure,
+            _ => {
+                self.answered = Some(kept);
+                return;
+            }
+        };
+        if let Some(sized) = &mut self.sized {
+            sized[pass.index()].swap(0, 1);
+        }
+        self.answered = Some(Kept::size(pass));
     }
 }
 
@@ -348,14 +374,17 @@ impl LayoutPass {
 /// Which of a widget's cached answers: what a pass that placed it answered, or
 /// what a read for a size alone answered in that pass.
 ///
-/// Four flat variants rather than a pass beside a kind, which would be two
-/// bytes where this is one: `Option<Kept>` is on every slot.
+/// Flat variants rather than a pass beside a kind, which would be two bytes
+/// where this is one: `Option<Kept>` is on every slot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kept {
     Laid,
     Measured,
     LaidSize,
     MeasuredSize,
+    /// The read before the latest, in each pass.
+    LaidSizeBefore,
+    MeasuredSizeBefore,
 }
 
 impl Kept {
@@ -367,11 +396,19 @@ impl Kept {
         }
     }
 
-    /// The answer a read for a size alone keeps in `pass`.
+    /// The answer the latest read for a size alone keeps in `pass`.
     fn size(pass: LayoutPass) -> Self {
         match pass {
             LayoutPass::Layout => Kept::LaidSize,
             LayoutPass::Measure => Kept::MeasuredSize,
+        }
+    }
+
+    /// The answer the read before it keeps.
+    fn size_before(pass: LayoutPass) -> Self {
+        match pass {
+            LayoutPass::Layout => Kept::LaidSizeBefore,
+            LayoutPass::Measure => Kept::MeasuredSizeBefore,
         }
     }
 }
@@ -1302,7 +1339,7 @@ impl Tree {
             // the least it can be, and its baseline.
             if let Some(idx) = self.get_dense_index(id) {
                 let slot = &mut self.dense[idx];
-                slot.answered = Some(answered);
+                slot.take_answer(answered);
                 slot.baseline = entry.baseline;
             }
             return Some(entry.size);
@@ -3292,7 +3329,13 @@ impl Tree {
         if self.sizing {
             // The box is kept once made: a child read first is read on every
             // pass its parent runs.
-            slot.sized.get_or_insert_default()[self.pass.index()] = Some(entry);
+            let reads = &mut slot.sized.get_or_insert_default()[self.pass.index()];
+            // The one at the same constraints is the one replaced; otherwise
+            // the older goes.
+            if reads[0].is_some_and(|latest| latest.constraints != constraints) {
+                reads[1] = reads[0];
+            }
+            reads[0] = Some(entry);
             slot.placed_by = None;
             slot.answered = Some(Kept::size(self.pass));
             return;
@@ -3368,7 +3411,9 @@ impl Tree {
         match self.sizing {
             true => placing
                 .or_else(|| answers(Kept::size(self.pass)))
-                .or_else(|| answers(Kept::size(self.pass.other()))),
+                .or_else(|| answers(Kept::size_before(self.pass)))
+                .or_else(|| answers(Kept::size(self.pass.other())))
+                .or_else(|| answers(Kept::size_before(self.pass.other()))),
             false => placing,
         }
     }

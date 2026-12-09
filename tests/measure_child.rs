@@ -75,6 +75,49 @@ fn a_settled_child_is_not_laid_out_again_by_a_layout_that_reads_it_first() {
     assert_eq!(runs.get(), 0, "the settled child was laid out again");
 }
 
+/// Reads its first child unbounded and again in half of that, then places it
+/// there: what a row too short for its children does with one it takes room
+/// from, on a loose cross axis, where the depth it has at the shorter length
+/// is read before anything is placed.
+struct ReadsTwice;
+
+impl Layout for ReadsTwice {
+    fn layout(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        children: &[WidgetId],
+        constraints: Constraints,
+        _origin: (f32, f32),
+    ) -> Size {
+        let child = children[0];
+        let natural = ctx
+            .measure_child(child, unbounded(constraints))
+            .unwrap_or_default();
+        let half = Constraints::new(0.0, 0.0, natural.width / 2.0, constraints.max_height);
+        ctx.measure_child(child, half);
+        ctx.layout_child(child, half).unwrap_or_default()
+    }
+}
+
+/// A child read under two constraints on every pass keeps both answers: laid
+/// out again with nothing below it changed, it is not run by either read.
+#[test]
+fn a_child_read_twice_a_pass_keeps_both_answers() {
+    let runs = Rc::new(Cell::new(0));
+    let row = container().layout(ReadsTwice).child(
+        container()
+            .layout(Counted(runs.clone()))
+            .child(container().width(40.0).height(10.0)),
+    );
+    let mut h = Harness::laid_out(row, 400.0, 100.0);
+    assert!(runs.get() > 0, "laid out at least once");
+
+    runs.set(0);
+    h.tree.mark_needs_layout(h.root);
+    h.lay_out(400.0, 100.0);
+    assert_eq!(runs.get(), 0, "the settled child was read again");
+}
+
 /// Reads its child in all the room there is, then places it in 100.
 struct NarrowAfterReading;
 
