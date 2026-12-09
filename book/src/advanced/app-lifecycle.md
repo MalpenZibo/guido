@@ -51,6 +51,34 @@ With it off, the app idles when its last surface closes, exactly as one that has
 
 An app holds a GPU device only while it has something to draw. The device is made when the first surface needs one, and let go 30 seconds after the last one closes — soon enough that a resident program between windows costs no GPU memory, late enough that a dialog closed and reopened straight away does not wait for a new one.
 
+## GPU Memory
+
+The device reserves memory in blocks and lends each texture a piece of one. A block is given back only when nothing in it is still alive, so one small texture that lives as long as the app — a glyph atlas, a label's text — keeps its whole block reserved after the larger textures beside it are gone. On a laptop's integrated GPU that reservation is system RAM, and the process's RSS does not show it.
+
+`App::gpu_memory` says how large the blocks are:
+
+```rust,no_run
+# extern crate guido;
+use guido::prelude::*;
+
+fn main() {
+    App::new()
+        .gpu_memory(GpuMemory::Balanced)
+        .run(|app| {
+            app.add_surface(SurfaceConfig::new(), || text("Gallery"));
+        });
+}
+```
+
+| `GpuMemory` | blocks | for |
+| --- | --- | --- |
+| `Compact` (the default) | 8 MB, never larger | what guido is mostly for: a bar, a panel, a popup, running all day |
+| `Balanced` | 8 MB, growing to 64 MB | an app that keeps many large textures alive at once |
+| `Fast` | 128 MB, growing to 256 MB | wgpu's own default; for an app that draws large images and does not count its memory |
+| `Blocks(range)` | the first block's size and the largest, held to 4–256 MB | an app that has measured its own |
+
+Smaller blocks cost a little time on a frame that allocates — a layer appearing, an image decoding — because a block that empties is given back and made again the next time one is needed: about 30 µs a frame for `Compact` on a status bar opening and closing panels, which reserved 56–117 MB less than with `Balanced`. A frame that allocates nothing costs the same either way.
+
 ## Restarting
 
 Call `restart_app()` to request a restart. The loop exits and returns `ExitReason::Restart`, letting the caller re-create the app:

@@ -8,6 +8,64 @@ use wgpu::{Device, Instance, Queue, Surface, SurfaceConfiguration};
 /// paying to build a device and a renderer twice.
 pub(crate) const GPU_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How the GPU device sets memory aside for textures and buffers.
+///
+/// A device reserves memory in blocks and lends each texture a piece of one.
+/// A block goes back only once nothing in it is still alive, so one small
+/// texture that lives long — a glyph atlas, a label's text — keeps its
+/// whole block reserved after everything beside it has gone. Large blocks
+/// mean fewer allocations as a surface animates; small ones mean less memory
+/// held for nothing. On an integrated GPU what a block reserves is system
+/// RAM, and the process's RSS does not show it.
+///
+/// Set once, with [`App::gpu_memory`](crate::App::gpu_memory): every surface
+/// shares one device.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum GpuMemory {
+    /// Blocks of 128 MB, growing to 256 MB — wgpu's own default. For an
+    /// application that draws large textures and does not count its memory.
+    Fast,
+    /// Blocks of 8 MB, growing to 64 MB as more is needed.
+    Balanced,
+    /// Blocks of 8 MB that do not grow: the least memory held for nothing,
+    /// for a few microseconds more on a frame that allocates. What guido is
+    /// mostly for — a bar, a panel, a popup — holds a few small textures for
+    /// as long as it runs, and with blocks that grow those keep 64 MB each
+    /// reserved after the larger ones beside them have gone.
+    #[default]
+    Compact,
+    /// Blocks of this many bytes: the first block's size, and the most one
+    /// grows to. wgpu holds both to between 4 MB and 256 MB, and so does
+    /// this. For an application that has measured.
+    Blocks(std::ops::Range<u64>),
+}
+
+impl GpuMemory {
+    /// What wgpu is asked for. wgpu-hal maps its two presets to blocks of
+    /// 128-256 MB and 8-64 MB, and holds what it is asked by hand to
+    /// between 4 MB and 256 MB.
+    pub(crate) fn hints(&self) -> wgpu::MemoryHints {
+        match self {
+            GpuMemory::Fast => wgpu::MemoryHints::Performance,
+            GpuMemory::Balanced => wgpu::MemoryHints::MemoryUsage,
+            GpuMemory::Compact => blocks(8 * MB..8 * MB),
+            GpuMemory::Blocks(size) => {
+                let start = size.start.clamp(4 * MB, 256 * MB);
+                blocks(start..size.end.clamp(start, 256 * MB))
+            }
+        }
+    }
+}
+
+const MB: u64 = 1 << 20;
+
+/// Blocks of `size` bytes, as wgpu is asked for them by hand.
+fn blocks(size: std::ops::Range<u64>) -> wgpu::MemoryHints {
+    wgpu::MemoryHints::Manual {
+        suballocated_device_memory_block_size: size,
+    }
+}
+
 /// Where the loop's device comes from.
 ///
 /// The device is held inline although it makes `Lazy` hundreds of bytes
@@ -18,6 +76,8 @@ pub(crate) enum GpuSlot {
     /// Made when a surface needs it, dropped [`GPU_GRACE`] after the last.
     Lazy {
         gpu: Option<GpuContext>,
+        /// What the device is asked for each time it is made.
+        memory: GpuMemory,
         /// When the last surface closed, while the device is still held.
         idle_since: Option<std::time::Instant>,
     },
@@ -31,21 +91,26 @@ pub(crate) enum GpuSlot {
 }
 
 impl GpuSlot {
-    pub(crate) fn lazy() -> Self {
+    pub(crate) fn lazy(memory: GpuMemory) -> Self {
         GpuSlot::Lazy {
             gpu: None,
+            memory,
             idle_since: None,
         }
     }
 
     /// The device, made now if it has to be. `None` when there is no usable
-    /// adapter, which is logged by `GpuContext::try_new`.
+    /// adapter, which is logged by `GpuContext::try_with`.
     pub(crate) fn get(&mut self) -> Option<&GpuContext> {
         match self {
-            GpuSlot::Lazy { gpu, idle_since } => {
+            GpuSlot::Lazy {
+                gpu,
+                memory,
+                idle_since,
+            } => {
                 *idle_since = None;
                 if gpu.is_none() {
-                    *gpu = GpuContext::try_new();
+                    *gpu = GpuContext::try_with(memory);
                 }
                 gpu.as_ref()
             }
@@ -62,6 +127,7 @@ impl GpuSlot {
         let GpuSlot::Lazy {
             gpu: gpu @ Some(_),
             idle_since,
+            ..
         } = self
         else {
             return false;
@@ -80,6 +146,7 @@ impl GpuSlot {
             GpuSlot::Lazy {
                 gpu: Some(_),
                 idle_since: Some(since),
+                ..
             } => Some(*since + GPU_GRACE),
             _ => None,
         }
@@ -112,6 +179,11 @@ impl GpuContext {
     /// A device on the first Vulkan adapter that answers, or `None` when there
     /// is none. The reason is logged at error level.
     pub fn try_new() -> Option<Self> {
+        Self::try_with(&GpuMemory::default())
+    }
+
+    /// [`try_new`](Self::try_new), reserving memory as `memory` says.
+    pub(crate) fn try_with(memory: &GpuMemory) -> Option<Self> {
         let instance = Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -136,9 +208,7 @@ impl GpuContext {
                 label: Some("Guido Device"),
                 required_features: wgpu::Features::TEXTURE_FORMAT_16BIT_NORM,
                 required_limits: wgpu::Limits::default(),
-                // The default, `Performance`, reserves memory in blocks of
-                // 128-256 MB; a renderer allocates about one.
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                memory_hints: memory.hints(),
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 trace: wgpu::Trace::Off,
             })) {
@@ -487,15 +557,108 @@ mod tests {
             gpu.queue.clone(),
             wgpu::TextureFormat::Bgra8UnormSrgb,
         );
+        assert_reserves_at_most(&gpu, 16 * MB);
+    }
+
+    /// `MemoryHints` cannot be compared, so what it says of itself is.
+    fn shown(hints: &wgpu::MemoryHints) -> String {
+        format!("{hints:?}")
+    }
+
+    fn assert_asks(memory: GpuMemory, hints: wgpu::MemoryHints) {
+        assert_eq!(shown(&memory.hints()), shown(&hints), "{memory:?}");
+    }
+
+    fn assert_reserves_at_most(gpu: &GpuContext, bytes: u64) {
         let report = gpu
             .device
             .generate_allocator_report()
             .expect("Vulkan sub-allocates, so there is a report");
         assert!(
-            report.total_reserved_bytes <= 16 << 20,
+            report.total_reserved_bytes <= bytes,
             "{} MB reserved for {:.2} MB allocated",
             report.total_reserved_bytes >> 20,
             report.total_allocated_bytes as f64 / f64::from(1 << 20),
         );
+    }
+
+    #[test]
+    fn each_choice_asks_wgpu_for_its_blocks() {
+        assert_asks(GpuMemory::Fast, wgpu::MemoryHints::Performance);
+        assert_asks(GpuMemory::Balanced, wgpu::MemoryHints::MemoryUsage);
+        assert_asks(GpuMemory::Compact, blocks(8 * MB..8 * MB));
+        assert_asks(
+            GpuMemory::Blocks(16 * MB..32 * MB),
+            blocks(16 * MB..32 * MB),
+        );
+    }
+
+    /// wgpu holds a block to between 4 MB and 256 MB whatever it is asked,
+    /// so what the application asks is held there too, and a block never
+    /// grows to less than it started at.
+    #[test]
+    #[expect(clippy::reversed_empty_ranges, reason = "what is held is the point")]
+    fn a_block_size_is_held_to_what_wgpu_allows() {
+        assert_asks(GpuMemory::Blocks(0..1 << 40), blocks(4 * MB..256 * MB));
+        assert_asks(
+            GpuMemory::Blocks(64 * MB..16 * MB),
+            blocks(64 * MB..64 * MB),
+        );
+    }
+
+    /// What `Compact` is for: a small texture that outlives larger ones —
+    /// a glyph atlas beside a panel's layers — keeps a block of its own size
+    /// reserved, not one grown to hold all of them. What is still reserved
+    /// once the larger ones have gone.
+    fn reserved_behind_a_small_texture(gpu: &GpuContext) -> u64 {
+        let texture = |side| offscreen_texture(&gpu.device, side, side);
+        // Forty layers of 1 MB, and an atlas made after them.
+        let layers: Vec<_> = (0..40).map(|_| texture(512)).collect();
+        let _atlas = texture(64);
+        drop(layers);
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("the device answers");
+        gpu.device
+            .generate_allocator_report()
+            .expect("Vulkan sub-allocates, so there is a report")
+            .total_reserved_bytes
+    }
+
+    /// An application that says nothing has the device a bar wants: one
+    /// that does not keep 64 MB reserved behind a glyph atlas.
+    #[test]
+    fn a_device_nobody_chose_for_keeps_a_small_block() {
+        let Some(gpu) = crate::or_skip(GpuContext::try_new()) else {
+            return;
+        };
+        let reserved = reserved_behind_a_small_texture(&gpu);
+        assert!(reserved <= 16 * MB, "{} MB reserved", reserved >> 20);
+    }
+
+    /// The loop lets its device go when no surface has needed it for a while
+    /// and makes another when one does: each reserves as it was asked to.
+    /// Asked for what is not the default, so a slot that forgot what it was
+    /// asked would be seen to.
+    #[test]
+    fn every_device_a_slot_makes_reserves_as_asked() {
+        let grown = |gpu: &GpuContext| {
+            let reserved = reserved_behind_a_small_texture(gpu);
+            assert!(
+                reserved > 16 * MB,
+                "{} MB reserved: blocks that grow keep a grown one",
+                reserved >> 20
+            );
+        };
+        let mut slot = GpuSlot::lazy(GpuMemory::Balanced);
+        let Some(first) = crate::or_skip(slot.get()) else {
+            return;
+        };
+        grown(first);
+
+        let closed = std::time::Instant::now();
+        assert!(!slot.release_if_idle(closed), "the grace starts");
+        assert!(slot.release_if_idle(closed + GPU_GRACE), "and ends");
+        grown(slot.get().expect("an adapter that answered answers again"));
     }
 }

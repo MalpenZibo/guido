@@ -628,7 +628,15 @@ impl Headless {
     /// `App::run` does, rather than the one every application in a test
     /// binary shares and nothing lets go of.
     pub fn own_gpu(&mut self) {
-        self.gpu = crate::renderer::GpuSlot::lazy();
+        self.gpu_memory(crate::GpuMemory::default());
+    }
+
+    /// What [`App::gpu_memory`](crate::App::gpu_memory) says: how the device
+    /// reserves its memory. The device is then this application's own, as
+    /// with [`own_gpu`](Self::own_gpu), because the one a test binary shares
+    /// was made before anybody could ask.
+    pub fn gpu_memory(&mut self, memory: crate::GpuMemory) {
+        self.gpu = crate::renderer::GpuSlot::lazy(memory);
     }
 
     /// Stand where a machine without a usable Vulkan adapter stands.
@@ -2202,5 +2210,29 @@ mod the_hover_after_a_frame {
         bottom.set(0.0);
         app.step();
         assert_eq!(heard.take(), [(2, false), (1, true)]);
+    }
+}
+
+#[cfg(test)]
+mod the_device_it_holds {
+    use super::*;
+    use crate::GpuMemory;
+    use crate::renderer::GpuSlot;
+
+    /// A test of an application that chose its GPU memory draws on a device
+    /// made as that application's own loop would make it.
+    #[test]
+    fn is_made_as_the_application_chose() {
+        let Some(mut app) = Headless::new_or_skip() else {
+            return;
+        };
+        app.gpu_memory(GpuMemory::Fast);
+        assert!(matches!(
+            app.gpu,
+            GpuSlot::Lazy {
+                memory: GpuMemory::Fast,
+                ..
+            }
+        ));
     }
 }
