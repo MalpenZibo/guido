@@ -6,8 +6,10 @@
 //! laid-out bounds *and* their corner radius, so a rounded container does not
 //! answer for the pixels outside its shape.
 //!
-//! A move is owed to `on_pointer_move` **before** children see the event
-//! ([`owe_pointer_move`]), so an ancestor hears it before what is inside.
+//! A move is owed to `on_pointer_move` once the children have had the event
+//! ([`owe_pointer_move`]), since only they can say the point is on one of them,
+//! but at a place kept before they had it, so an ancestor still hears it
+//! before what is inside.
 //!
 //! Hover is tracked **after** the children have had it ([`track_pointer`]):
 //! a container is hovered while the pointer is on a child that takes it, even
@@ -43,6 +45,10 @@ pub(super) struct HitContext {
     /// holds it, for its drag and its release, and the pointer is not on it
     /// there whatever its box says (#915).
     pub withheld: bool,
+    /// The point is on a child of this container that took it, wherever that
+    /// child is drawn — known only once the children have had the event, and
+    /// `false` before.
+    pub on_a_child: bool,
 }
 
 impl HitContext {
@@ -57,6 +63,17 @@ impl HitContext {
     #[inline]
     pub(super) fn contains(&self, at: Option<Point>) -> bool {
         !self.withheld && self.bounds.contains_shape_at(at, self.corners)
+    }
+
+    /// Whether the point is on this container: inside its shape, or on a child
+    /// of it hanging outside it, which is inside it as in the browser (#1005).
+    /// What the child did not take — a press, a click, the wheel — is this
+    /// container's there, and its cursor shows there unless the child says
+    /// its own. The second half is known only after the children have had the
+    /// event; asked before, this is [`contains`](Self::contains).
+    #[inline]
+    pub(super) fn on_it(&self, at: Option<Point>) -> bool {
+        self.on_a_child || self.contains(at)
     }
 
     /// A surface-space point expressed relative to the container's own origin
@@ -213,17 +230,20 @@ impl Container {
         self.pointer_left(tree, id);
     }
 
-    /// Say this container's cursor for a point inside its shape.
+    /// Say this container's cursor for a point on it — see
+    /// [`HitContext::on_it`] — as the browser's inherited `cursor` does.
     ///
-    /// Before the children, so that one of them declaring its own says it
-    /// later and wins. A container that does not take input claims nothing:
+    /// Asked before the children, for a point inside the shape, so that one of
+    /// them declaring its own says it later and wins; and again once they have
+    /// had the event, for a point on one of them hanging outside it, if none of
+    /// them said one. A container that does not take input claims nothing:
     /// the compositor is not giving it the pointer, so whatever is beneath it
     /// answers.
     pub(super) fn claim_the_cursor(&self, tree: &mut Tree, hit: &HitContext, event: &Event) {
         if let Some(ix) = self.interaction.as_deref()
             && ix.cursor.is_set()
             && self.takes_input.get_or_untracked(true)
-            && hit.contains(event.coords())
+            && hit.on_it(event.coords())
         {
             tree.point_shows_cursor(ix.cursor);
         }
@@ -237,7 +257,7 @@ impl Container {
     /// the layers beneath it are still reached without a pass-through
     /// declaration on every one above (#636).
     pub(super) fn is_hit(&self, id: WidgetId, hit: &HitContext, event: &Event) -> bool {
-        hit.contains(event.coords())
+        hit.on_it(event.coords())
             && (self.is_pointer_target()
                 || self
                     .interaction
@@ -246,8 +266,10 @@ impl Container {
                 || self.draws_its_own_surface(id))
     }
 
-    /// Owe the pointer-move callback a move inside this container, or one
-    /// anywhere while it is pressed, before the children get the event.
+    /// Owe the pointer-move callback a move on this container — see
+    /// [`HitContext::on_it`] — or anywhere while it is pressed, at `slot`, kept
+    /// before the children had the event, so this container hears it before
+    /// they do.
     ///
     /// A pressed container keeps receiving moves that leave it — that implicit
     /// capture is what makes dragging work. A move with no position is not one
@@ -261,6 +283,7 @@ impl Container {
         tree: &mut Tree,
         hit: &HitContext,
         event: &Event,
+        slot: usize,
     ) -> Option<bool> {
         if let Event::MouseMove {
             at: Some(at),
@@ -271,9 +294,9 @@ impl Container {
             && let Some(ref callback) = ix.on_pointer_move
         {
             let inside = hit.contains(Some(*at));
-            if inside || ix.is_pressed() {
+            if inside || hit.on_a_child || ix.is_pressed() {
                 let local = hit.rebase(*at);
-                tree.pointer_moved(local.x, local.y, callback);
+                tree.pointer_moved(slot, local.x, local.y, callback);
             }
             return Some(inside);
         }
@@ -281,21 +304,19 @@ impl Container {
     }
 
     /// Update the hover state once the children have had the event: the
-    /// pointer is on this container when it is inside its shape — `inside`,
-    /// if [`owe_pointer_move`](Self::owe_pointer_move) already asked — or
-    /// when it is on one of them, `on_a_child`, wherever that one is drawn.
-    #[allow(clippy::too_many_arguments)]
+    /// pointer is on this container — see [`HitContext::on_it`] — with
+    /// `inside` the shape's answer, if
+    /// [`owe_pointer_move`](Self::owe_pointer_move) already asked it.
     pub(super) fn track_pointer(
         &mut self,
         tree: &mut Tree,
         id: WidgetId,
         hit: &HitContext,
         event: &Event,
-        on_a_child: bool,
         inside: Option<bool>,
         now: EventInstant,
     ) {
-        let on_it = |at| on_a_child || inside.unwrap_or_else(|| hit.contains(at));
+        let on_it = |at| hit.on_a_child || inside.unwrap_or_else(|| hit.contains(at));
         let has_animated = self.has_animated_state_properties();
         // Read before the mutable borrow: cancelling a ripple below needs it.
         let ripple_config = self.interaction.as_ref().and_then(|ix| ix.ripple_config());
@@ -382,17 +403,16 @@ impl Container {
         now: EventInstant,
     ) -> EventResponse {
         // Asked once and read by whichever arm handles the press: `contains`
-        // runs the corner SDF, and a press inside the shape is exactly the
-        // case that would otherwise run it more than once.
-        let pressed_inside =
-            matches!(local, Event::MouseDown { .. }) && hit.contains(local.coords());
+        // runs the corner SDF, and a press on the shape is exactly the case
+        // that would otherwise run it more than once.
+        let pressed_on_it = matches!(local, Event::MouseDown { .. }) && hit.on_it(local.coords());
 
-        // A press inside a focusable container that nothing in it took is a
+        // A press on a focusable container that nothing in it took is a
         // press on the container, and the focus goes there — said on the tree
         // rather than by consuming it, for the reason the end of this
         // function gives. A focusable container inside that already said so
         // keeps it: the innermost is the one pressed.
-        if pressed_inside && self.is_focusable() && !tree.focus_claimed_the_press() {
+        if pressed_on_it && self.is_focusable() && !tree.focus_claimed_the_press() {
             request_focus(tree, id);
             tree.keep_the_focus_this_press_landed_on();
         }
@@ -404,7 +424,7 @@ impl Container {
             Event::MouseEnter { .. } | Event::MouseMove { .. } => {}
 
             Event::MouseDown { button, .. } if *button != MouseButton::Left => {
-                if pressed_inside && let Some(ref ix) = self.interaction {
+                if pressed_on_it && let Some(ref ix) = self.interaction {
                     let callback = match button {
                         MouseButton::Right => ix.on_right_click.as_ref(),
                         MouseButton::Middle => ix.on_middle_click.as_ref(),
@@ -419,7 +439,7 @@ impl Container {
             Event::MouseDown {
                 at, button, count, ..
             } => {
-                if pressed_inside
+                if pressed_on_it
                     && let Some(at) = at
                     && *button == MouseButton::Left
                     && let Some(ref mut ix) = self.interaction
@@ -435,10 +455,14 @@ impl Container {
                     if ix.takes_press() && ix.ripple_config().is_some() {
                         // The ripple starts under the finger, so it wants the
                         // point as the surface gave it, not the one already
-                        // rebased for this container.
+                        // rebased for this container — or, for a press on a
+                        // child hanging outside it, the nearest point of its
+                        // box, since the disc is drawn clipped to the shape.
                         let on_screen = event.coords().unwrap_or(*at);
                         if let Some(local) = hit.local(on_screen) {
-                            ix.ripple.start(local.x, local.y, now.as_frame_start());
+                            let x = local.x.clamp(0.0, hit.bounds.width);
+                            let y = local.y.clamp(0.0, hit.bounds.height);
+                            ix.ripple.start(x, y, now.as_frame_start());
                         }
                         request_job(id, JobRequest::Animation(RequiredJob::Paint));
                     }
@@ -470,13 +494,13 @@ impl Container {
                     ix.set_flag(InteractionFlags::PRESSED, false);
 
                     // The ripple has to say the same thing `on_click` below
-                    // says: a release inside activated something and finishes
+                    // says: a release on it activated something and finishes
                     // its expansion, a release that wandered off did not and
                     // simply goes.
                     if ix.ripple.is_active()
                         && let Some(config) = ix.ripple_config()
                     {
-                        if hit.contains(*at) {
+                        if hit.on_it(*at) {
                             ix.ripple.release(&config, now.as_frame_start());
                         } else {
                             ix.ripple.cancel(&config, now.as_frame_start());
@@ -497,10 +521,10 @@ impl Container {
                         callback(local.x, local.y);
                         handled = true;
                     }
-                    // A click is a release *inside* the shape; a release that
+                    // A click is a release *on* the container; a release that
                     // wandered off only ends the press.
                     if let Some(ref ix) = self.interaction
-                        && hit.contains(*at)
+                        && hit.on_it(*at)
                     {
                         if let Some(ref callback) = ix.on_click {
                             handled |= callback.run(()).is_some();
@@ -525,7 +549,7 @@ impl Container {
                 delta_y,
                 source,
             } => {
-                if hit.contains(*at) {
+                if hit.on_it(*at) {
                     // Our own scrolling consumes the event first; the callback
                     // only sees what scrolling did not take.
                     if self.scroll_axis != ScrollAxis::None
@@ -604,7 +628,7 @@ impl Container {
         // `Handled` because that also means consumed, which silenced an outer
         // clickable row and made it work or not depending on where the keyboard
         // was (#308).
-        if pressed_inside && self.holds_the_focus_it_draws(id) {
+        if pressed_on_it && self.holds_the_focus_it_draws(id) {
             tree.keep_the_focus_this_press_landed_on();
         }
 

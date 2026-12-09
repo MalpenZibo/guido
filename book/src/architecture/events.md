@@ -139,10 +139,13 @@ something to declare. A sibling the point is covered from is told what a point
 clipped away tells it: its hover falls, and a press it holds keeps the
 position for its drag and its release, without the hover or the click. The
 cursor and the hover follow the same walk, so they agree with the click about
-which widget is innermost under the pointer. Above it they part on one point:
-a container is hovered while the pointer is on a child of it that hangs past
-its edge, as under CSS `:hover`, but a press, a click and a cursor there are
-the child's, and the container's own only inside its shape.
+which widget is innermost under the pointer. A child hanging past its
+container's edge is inside the container for all of them, as in the browser:
+the container is hovered there, takes the press, the click and the wheel the
+child does not, and shows its cursor where the child declares none (#1002,
+#1005). One handler stays on the container's own shape: `on_mouse_down_capture`
+runs before the children are asked, so it cannot yet know the point is on one
+of them.
 
 ## Hit Testing
 
