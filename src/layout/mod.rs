@@ -2,6 +2,9 @@ pub mod flex;
 pub mod flex_layout;
 pub mod zstack;
 
+#[cfg(test)]
+pub(crate) mod counted;
+
 pub use flex::{Constraints, Size};
 pub use flex_layout::Flex;
 pub use zstack::ZStack;

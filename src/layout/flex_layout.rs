@@ -89,8 +89,22 @@ pub struct Flex {
     fill_indices: Vec<usize>,
     /// Every child's hints, read once per layout and kept to be reused.
     hints: Vec<LayoutHints>,
-    /// How each child of the line being laid out sits across it, by index.
-    across: Vec<Across>,
+    /// What the line being laid out has decided for each of its children so
+    /// far, by index within the line.
+    line: Vec<Planned>,
+}
+
+/// What a line has decided for one of its children so far.
+#[derive(Clone, Copy)]
+struct Planned {
+    /// How it sits across the line.
+    across: Across,
+    /// What it will be placed with, as far as the line has decided.
+    offered: Constraints,
+    /// What the line first laid it out with on this pass, if it has.
+    first: Option<Constraints>,
+    /// What it has been placed with on this pass, if it has.
+    placed_with: Option<Constraints>,
 }
 
 /// How a child sits across its line: the flex's cross alignment, or the half
@@ -168,7 +182,7 @@ impl Flex {
             child_sizes: Vec::with_capacity(8),
             fill_indices: Vec::new(),
             hints: Vec::new(),
-            across: Vec::new(),
+            line: Vec::new(),
         }
     }
 
@@ -276,25 +290,26 @@ impl Flex {
     }
 
     /// Take the overflow of the children that are not filling out of those
-    /// that can give room up, in proportion to their natural sizes, and lay
-    /// each one that gave some up out again at what it kept.
+    /// that can give room up, in proportion to their natural sizes, and read
+    /// each one that gave some up again at what it kept.
     ///
     /// CSS Flexbox §9.7: a child whose share would take it below its minimum
     /// is held at the minimum, and the rest share what is left, until no
     /// share goes below one. When even the minimums do not fit, every child
     /// ends at its minimum and the row overflows, as it did before.
     ///
-    /// Answers the most each child may now be, by index, for the stretch that
-    /// lays the children out again. Not kept on the flex, which every
-    /// container holds: one whose children fit would carry it for nothing.
+    /// What each one kept is the most it is offered from here on, and it is
+    /// laid out there as [`lay_out`](Self::lay_out) says: placed if `settled`
+    /// says nothing else will change that, read if the stretch is still
+    /// waiting on its depth.
     fn share_overflow(
         &mut self,
         ctx: &mut LayoutCtx,
         children: &[WidgetId],
-        offer: Offer,
         axis: Axis,
         room: f32,
-    ) -> Vec<f32> {
+        settled: impl Fn(Across) -> bool,
+    ) {
         let mut shares = Vec::new();
         let mut held = 0.0f32;
         for (index, &child) in children.iter().enumerate() {
@@ -345,32 +360,46 @@ impl Flex {
             free_natural -= released;
         }
 
-        let whole = match axis {
-            Axis::Horizontal => offer.own.max_width,
-            Axis::Vertical => offer.own.max_height,
-        };
-        let mut kept = vec![whole; children.len()];
         for share in &shares {
             if share.target >= share.natural {
                 continue;
             }
-            kept[share.index] = share.target;
-            let offered = offer.to(self.across[share.index]);
-            let constraints = match axis {
-                Axis::Horizontal => Constraints {
-                    max_width: share.target,
-                    ..offered
-                },
-                Axis::Vertical => Constraints {
-                    max_height: share.target,
-                    ..offered
-                },
-            };
-            if let Some(size) = ctx.layout_child(children[share.index], constraints) {
+            let offered = &mut self.line[share.index].offered;
+            match axis {
+                Axis::Horizontal => offered.max_width = share.target,
+                Axis::Vertical => offered.max_height = share.target,
+            }
+            let last = settled(self.line[share.index].across);
+            if let Some(size) = self.lay_out(ctx, children[share.index], share.index, last) {
                 self.child_sizes[share.index] = size;
             }
         }
-        kept
+    }
+
+    /// Lay child `index` out with what the line offers it now, and answer its
+    /// size.
+    ///
+    /// Placed there when the line can no longer change that offer
+    /// (`settled`), or when this is the first offer and this pass last left
+    /// the child at its first offer, as [`Tree::left_its_first_offer`] says:
+    /// the line's guess that it will again. Otherwise read, and placed once
+    /// the line has decided.
+    fn lay_out(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        child: WidgetId,
+        index: usize,
+        settled: bool,
+    ) -> Option<Size> {
+        let planned = &mut self.line[index];
+        let offered = planned.offered;
+        let first = *planned.first.get_or_insert(offered);
+        if settled || (offered == first && !ctx.tree_ref().left_its_first_offer(child)) {
+            planned.placed_with = Some(offered);
+            ctx.layout_child(child, offered)
+        } else {
+            ctx.measure_child(child, offered)
+        }
     }
 
     /// The main-axis length of the children laid out so far, how many of them
@@ -420,7 +449,7 @@ impl Flex {
 
         // A stretch offers the cross minimum as the children's floor, never as
         // their cap: content wider than it makes the line wider, and the
-        // re-layout below stretches the rest to the line, as CSS sizes a flex
+        // stretch below offers the rest the line's depth, as CSS sizes a flex
         // line's cross axis before `align-items: stretch` fills it. Only a
         // tight cross axis is the line's size before any child is measured.
         let stretches = cross_align == CrossAlignment::Stretch;
@@ -465,21 +494,35 @@ impl Flex {
             }
         };
 
-        // Pre-allocate child_sizes
         self.child_sizes.clear();
         self.child_sizes.resize(children.len(), Size::zero());
-
-        // Pass 1: layout non-fill children and collect fill child indices
         self.fill_indices.clear();
-        self.across.clear();
+        self.line.clear();
 
+        // Each child is placed with what the line finally offers it. One
+        // whose offer the line may still change — a row too short for its
+        // children takes room from them, and a stretch on a loose cross axis
+        // waits for the line's depth — is read first, so its size is known
+        // without placing it; see `lay_out`.
+        let bounded = main_max.is_finite();
+        let stretch_waits = stretches && stretch_cross.is_none();
+        let settled = |across: Across| !(stretch_waits && across == Across::Stretch);
+
+        // Pass 1: the children that do not fill, and which ones do.
         for (i, &child_id) in children.iter().enumerate() {
             let hints = self.hints[first + i];
             let across = Across::of(&hints, cross_align, axis);
-            self.across.push(across);
+            self.line.push(Planned {
+                across,
+                offered: offer.to(across),
+                first: None,
+                placed_with: None,
+            });
             if fills_along(&hints, axis) {
                 self.fill_indices.push(i);
-            } else if let Some(size) = ctx.layout_child(child_id, offer.to(across)) {
+                continue;
+            }
+            if let Some(size) = self.lay_out(ctx, child_id, i, !bounded && settled(across)) {
                 self.child_sizes[i] = size;
             }
         }
@@ -491,22 +534,17 @@ impl Flex {
         // that gap only for a fill child given half a pixel or less, which
         // happens only when the row has next to no room left.
         let mut total_spacing = gaps(spacing, self.fill_indices.len() + non_fill_kept);
+        // Children that do not fit give room up, down to their minimums.
+        if bounded && non_fill_main + total_spacing > main_max {
+            self.share_overflow(ctx, children, axis, main_max - total_spacing, settled);
+            (non_fill_main, non_fill_kept, max_cross) = self.tally(axis);
+            total_spacing = gaps(spacing, self.fill_indices.len() + non_fill_kept);
+        }
         // An axis with no maximum — a scrolled one — has nothing to fill: a
         // fill child is offered its share of the minimum, which is nothing
         // unless the scroller fills its viewport, and grows past it to its
         // content's size, as CSS sizes `flex-grow` in a container of
         // indefinite size.
-        let bounded = main_max.is_finite();
-
-        // Children that do not fit give room up, down to their minimums. Only
-        // here is any child laid out again, so a row that fits costs what it
-        // always did.
-        let mut kept = Vec::new();
-        if bounded && non_fill_main + total_spacing > main_max {
-            kept = self.share_overflow(ctx, children, offer, axis, main_max - total_spacing);
-            (non_fill_main, non_fill_kept, max_cross) = self.tally(axis);
-            total_spacing = gaps(spacing, self.fill_indices.len() + non_fill_kept);
-        }
         let room = if bounded { main_max } else { main_min };
         let per_fill = if !self.fill_indices.is_empty() {
             let remaining = (room - non_fill_main - total_spacing).max(0.0);
@@ -516,29 +554,19 @@ impl Flex {
         };
         let fill_max = if bounded { per_fill } else { f32::INFINITY };
 
-        // Pass 2: layout fill children with tight main-axis constraints
-        for &i in &self.fill_indices {
-            let offered = offer.to(self.across[i]);
-            let fill_constraints = match axis {
-                Axis::Horizontal => Constraints {
-                    min_width: per_fill,
-                    max_width: fill_max,
-                    ..offered
-                },
-                Axis::Vertical => Constraints {
-                    min_height: per_fill,
-                    max_height: fill_max,
-                    ..offered
-                },
-            };
-            if let Some(size) = ctx.layout_child(children[i], fill_constraints) {
+        // Pass 2: the fill children, held to their share along the axis.
+        for f in 0..self.fill_indices.len() {
+            let i = self.fill_indices[f];
+            let offered = &mut self.line[i].offered;
+            match axis {
+                Axis::Horizontal => (offered.min_width, offered.max_width) = (per_fill, fill_max),
+                Axis::Vertical => (offered.min_height, offered.max_height) = (per_fill, fill_max),
+            }
+            if let Some(size) = self.lay_out(ctx, children[i], i, settled(self.line[i].across)) {
                 max_cross = max_cross.max(size.cross_axis(axis));
                 self.child_sizes[i] = size;
             }
         }
-
-        // Compute total main-axis usage
-        let mut children_main: f32 = self.child_sizes.iter().map(|s| s.main_axis(axis)).sum();
 
         // Baseline alignment needs the deepest baseline in the row before it
         // can place anything: every child shifts down by the difference
@@ -549,7 +577,7 @@ impl Flex {
             let mut max_depth = 0.0f32;
             let mut max_baseline = 0.0f32;
             for (i, &id) in children.iter().enumerate() {
-                if self.across[i] != Across::Baseline {
+                if self.line[i].across != Across::Baseline {
                     continue;
                 }
                 let child_cross = self.child_sizes[i].cross_axis(axis);
@@ -565,59 +593,45 @@ impl Flex {
 
         let cross_size = max_cross.max(cross_min).min(cross_max);
 
-        // For Stretch on a loose cross axis, re-layout children to the line's
-        // cross size, now that it is known. Fill children get tight main-axis constraints.
-        //
-        // Skip children that already match cross_size — re-constraining them to their
-        // own size is a no-op for sizing but creates tight constraints that turn them
-        // into relayout boundaries, preventing dynamic content changes from propagating
-        // up to recompute cross_size.
-        if cross_align == CrossAlignment::Stretch && stretch_cross.is_none() && cross_size > 0.0 {
-            children_main = 0.0;
-            let mut fill_cursor = 0;
-            for (i, &child_id) in children.iter().enumerate() {
-                if self.across[i] != Across::Stretch
+        // A stretch on a loose cross axis offers each child it stretches the
+        // line's depth, now that it is known — unless the child is that deep
+        // already: holding it to its own size changes nothing about its size,
+        // but tight constraints would make it a relayout boundary, and a
+        // change inside it could no longer reach the line's depth.
+        if stretch_waits && cross_size > 0.0 {
+            for i in 0..children.len() {
+                if self.line[i].across != Across::Stretch
                     || (self.child_sizes[i].cross_axis(axis) - cross_size).abs() < 0.5
                 {
-                    children_main += self.child_sizes[i].main_axis(axis);
-                    if fill_cursor < self.fill_indices.len() && self.fill_indices[fill_cursor] == i
-                    {
-                        fill_cursor += 1;
-                    }
                     continue;
                 }
-                let child_is_fill =
-                    fill_cursor < self.fill_indices.len() && self.fill_indices[fill_cursor] == i;
-                if child_is_fill {
-                    fill_cursor += 1;
-                }
-                // A child that gave room up is offered what it kept, or the
-                // stretch would undo the share.
-                let main_constraint = if child_is_fill {
-                    fill_max
-                } else {
-                    kept.get(i).copied().unwrap_or(main_max)
-                };
-                let stretch_constraints = match axis {
-                    Axis::Horizontal => Constraints {
-                        min_width: if child_is_fill { per_fill } else { 0.0 },
-                        min_height: cross_size,
-                        max_width: main_constraint,
-                        max_height: cross_size,
-                    },
-                    Axis::Vertical => Constraints {
-                        min_width: cross_size,
-                        min_height: if child_is_fill { per_fill } else { 0.0 },
-                        max_width: cross_size,
-                        max_height: main_constraint,
-                    },
-                };
-                if let Some(size) = ctx.layout_child(child_id, stretch_constraints) {
-                    children_main += size.main_axis(axis);
-                    self.child_sizes[i] = size;
+                let offered = &mut self.line[i].offered;
+                match axis {
+                    Axis::Horizontal => {
+                        (offered.min_height, offered.max_height) = (cross_size, cross_size)
+                    }
+                    Axis::Vertical => {
+                        (offered.min_width, offered.max_width) = (cross_size, cross_size)
+                    }
                 }
             }
         }
+
+        // Every child not placed yet with what the line finally offers it is
+        // placed now, and the next pass is told which ones the line moved.
+        for (i, &child_id) in children.iter().enumerate() {
+            let planned = self.line[i];
+            let first_offer = planned.first.unwrap_or(planned.offered);
+            ctx.tree()
+                .note_first_offer(child_id, first_offer, planned.offered);
+            if planned.placed_with == Some(planned.offered) {
+                continue;
+            }
+            if let Some(size) = ctx.layout_child(child_id, planned.offered) {
+                self.child_sizes[i] = size;
+            }
+        }
+        let children_main: f32 = self.child_sizes.iter().map(|s| s.main_axis(axis)).sum();
 
         // Collapse spacing around zero-sized children: a child with zero
         // main-axis size should not contribute a gap on either side.
@@ -675,7 +689,7 @@ impl Flex {
                 Axis::Vertical => origin.0,
             };
             let cross_pos = cross_origin
-                + match self.across[i] {
+                + match self.line[i].across {
                     Across::Stretch => 0.0,
                     Across::Baseline => {
                         max_baseline - baseline_of(ctx.tree_ref(), child_id, child_cross)
@@ -2096,5 +2110,217 @@ mod tests {
             origins(&tree, root),
             [(0.0, 0.0), (20.0, 0.0), (40.0, 20.0)]
         );
+    }
+
+    use crate::layout::counted::{Counts, counted};
+
+    /// Once a line has been laid out, each child that changes is placed once
+    /// a pass, and a pass that changes nothing below the line lays out none
+    /// of them.
+    ///
+    /// Not on the first pass: a child the line has never laid out is guessed
+    /// to stay where the line first offers it, and is placed again when it
+    /// does not. Reading every new child first would cost every row that
+    /// leaves its children alone a second layout of each.
+    fn placed_once_a_pass(tree: &mut Tree, root: WidgetId, counts: &[&Counts]) {
+        for counts in counts {
+            counts.reset();
+        }
+        for id in tree.get_children(root).to_vec() {
+            tree.mark_needs_layout(id);
+        }
+        frame(tree, root);
+        for counts in counts {
+            assert_eq!(
+                counts.placed.get(),
+                1,
+                "a child that changed is placed once"
+            );
+            counts.reset();
+        }
+        tree.mark_needs_layout(root);
+        frame(tree, root);
+        for counts in counts {
+            assert_eq!(
+                counts.ran.get(),
+                0,
+                "a child that did not change is not laid out"
+            );
+        }
+    }
+
+    /// A row too short for its children takes room from them, and places
+    /// each one once: at the length it keeps, not first at its whole length
+    /// and then again.
+    #[test]
+    fn a_row_that_shares_its_room_places_each_child_once() {
+        let (first, a) = counted(80.0, 20.0, 10.0);
+        let (second, b) = counted(80.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .layout(Flex::row())
+                .child(first)
+                .child(second),
+        );
+        placed_once_a_pass(&mut tree, root, &[&a, &b]);
+
+        for id in tree.get_children(root).to_vec() {
+            assert_eq!(bounds_of(&tree, id).width, 50.0, "each keeps half the row");
+        }
+    }
+
+    /// A row as deep as its deepest child stretches the others to it, and
+    /// places each once: at the line's depth, not first at its own.
+    #[test]
+    fn a_row_that_stretches_a_child_places_it_once() {
+        let (deep, a) = counted(20.0, 20.0, 50.0);
+        let (shallow, b) = counted(20.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container().layout(Flex::row()).child(deep).child(shallow),
+        );
+        placed_once_a_pass(&mut tree, root, &[&a, &b]);
+
+        let stretched = tree.get_children(root)[1];
+        assert_eq!(
+            bounds_of(&tree, stretched).height,
+            50.0,
+            "stretched to the line"
+        );
+    }
+
+    /// A child longer than a wrapping row is a line of its own: read at its
+    /// natural length to break the lines and then placed at the row's, it is
+    /// placed once a pass, and not run again once it has settled.
+    #[test]
+    fn a_child_alone_on_a_wrapped_line_is_placed_once() {
+        let (long, counts) = counted(150.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .layout(Flex::row().wrap(true))
+                .child(long),
+        );
+        placed_once_a_pass(&mut tree, root, &[&counts]);
+        let child = tree.get_children(root)[0];
+        assert_eq!(bounds_of(&tree, child).width, 100.0, "it keeps the row");
+    }
+
+    /// A row that fits its children where a measure asks and is too short for
+    /// them where the layout places them — a box in flight, measured at the
+    /// size it heads to — places each child once on every frame: what the
+    /// measure found is not taken as a guess about the layout.
+    #[test]
+    fn a_row_short_in_only_one_pass_places_each_child_once() {
+        let (first, a) = counted(80.0, 20.0, 10.0);
+        let (second, b) = counted(80.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = tree.register(Box::new(
+            container()
+                .height(20.0)
+                .layout(Flex::row())
+                .child(first)
+                .child(second),
+        ));
+        tree.with_widget_mut(root, |w, id, t| w.register_children(t, id));
+        let both_passes = |tree: &mut Tree| {
+            tree.measure_widget(root, Constraints::new(0.0, 0.0, 200.0, 400.0));
+            jobs::pump_and_layout(tree, root, Constraints::new(0.0, 0.0, 100.0, 400.0));
+        };
+        both_passes(&mut tree);
+        for _ in 0..3 {
+            a.reset();
+            b.reset();
+            for id in tree.get_children(root).to_vec() {
+                tree.mark_needs_layout(id);
+            }
+            both_passes(&mut tree);
+            assert_eq!(
+                (a.placed.get(), b.placed.get()),
+                (1, 1),
+                "each placed once a frame"
+            );
+        }
+    }
+
+    /// A row both too short for its children and deeper than one of them
+    /// takes room from that child and stretches it, and places it once: read
+    /// at the length it keeps, since the stretch has yet to say how deep.
+    #[test]
+    fn a_row_that_shares_and_stretches_a_child_places_it_once() {
+        let (shallow, a) = counted(80.0, 20.0, 10.0);
+        let (deep, b) = counted(80.0, 20.0, 30.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .layout(Flex::row())
+                .child(shallow)
+                .child(deep),
+        );
+        placed_once_a_pass(&mut tree, root, &[&a, &b]);
+
+        let shallow = bounds_of(&tree, tree.get_children(root)[0]);
+        assert_eq!((shallow.width, shallow.height), (50.0, 30.0));
+    }
+
+    /// A row whose depth is fixed knows it before any child is laid out, so
+    /// a child it takes room from is placed at the length it keeps without
+    /// being read there first: read once at its whole length, placed once.
+    #[test]
+    fn a_row_of_fixed_depth_places_a_child_it_shrinks_without_reading_it_there() {
+        let (first, a) = counted(80.0, 20.0, 10.0);
+        let (second, b) = counted(80.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .height(20.0)
+                .layout(Flex::row())
+                .child(first)
+                .child(second),
+        );
+        for counts in [&a, &b] {
+            counts.reset();
+        }
+        for id in tree.get_children(root).to_vec() {
+            tree.mark_needs_layout(id);
+        }
+        frame(&mut tree, root);
+        for counts in [&a, &b] {
+            assert_eq!(
+                (counts.placed.get(), counts.ran.get()),
+                (1, 2),
+                "read at its whole length, placed at what it keeps"
+            );
+        }
+    }
+
+    /// The gaps a row keeps after taking room from its children are still
+    /// one between each two, so a fill child beside them gets nothing.
+    #[test]
+    fn a_fill_child_beside_a_row_too_short_gets_no_room() {
+        let (first, _) = counted(80.0, 20.0, 10.0);
+        let (second, _) = counted(80.0, 20.0, 10.0);
+        let mut tree = Tree::new();
+        let root = laid_out_once(
+            &mut tree,
+            container()
+                .width(100.0)
+                .layout(Flex::row().spacing(10.0))
+                .child(first)
+                .child(second)
+                .child(container().width(fill())),
+        );
+        let fill = tree.get_children(root)[2];
+        assert_eq!(bounds_of(&tree, fill).width, 0.0);
     }
 }

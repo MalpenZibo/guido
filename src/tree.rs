@@ -134,8 +134,8 @@ struct Slot {
     /// measure answers can change with what changed it.
     measured: Option<CachedLayout>,
     /// What the last run for a size alone — under
-    /// [`LayoutCtx::measure_child`] — was asked for and answered, one for
-    /// each pass: a content-sized surface measures with no maximum on its
+    /// [`LayoutCtx::measure_child`] — was asked for and answered, kept apart
+    /// for each pass: a content-sized surface measures with no maximum on its
     /// content axis and lays out with one, so a read asks other constraints
     /// in each, and one entry for the two had each evict the other.
     ///
@@ -146,9 +146,15 @@ struct Slot {
     /// Flutter keeps a box's dry layouts apart from its layout for the same
     /// reason. Withdrawn when the widget is marked, as the measure's is.
     ///
+    /// The last two reads in each pass, the latest first: a layout may read a
+    /// child under two constraints on every pass — a flex too short for its
+    /// children reads one at its whole length to find that out, and again at
+    /// the length it keeps — and one entry for the two had each evict the
+    /// other. Taffy keeps several measures a node for the same reason.
+    ///
     /// Boxed, because every widget pays for a field of the slot and only what
     /// a layout reads before it places ever fills this one.
-    sized: Option<Box<[Option<CachedLayout>; 2]>>,
+    sized: Option<Box<[[Option<CachedLayout>; 2]; 2]>>,
     /// Which pass last ran this widget's layout, and so placed what is below
     /// it where it is now. A layout's answer stands only with its placement:
     /// a measure that runs after it moves the children, and a layout at the
@@ -159,6 +165,18 @@ struct Slot {
     /// nothing below the widget it skipped is run by a layout at all (#839).
     /// `None` after a run for a size alone, which placed nothing that stands.
     placed_by: Option<LayoutPass>,
+    /// Whether each pass last placed it with something other than what its
+    /// parent first offered it — a row that took room from it, or stretched
+    /// it — by pass: the guess its parent makes about this pass, and so
+    /// whether it reads the widget before it decides or places it at once.
+    /// See [`Tree::left_its_first_offer`].
+    ///
+    /// Kept here and not by the parent, because what decides it is the
+    /// widget and the pass, not where it stands among its siblings nor what
+    /// it is offered: a box in flight is measured where it heads and laid
+    /// out where it is, and a row can fit its children in one and not in the
+    /// other, frame after frame.
+    left_first_offer: [bool; 2],
     /// Which of the entries it last answered from, run or skipped: what
     /// its parent reads the least it can be from.
     answered: Option<Kept>,
@@ -177,8 +195,9 @@ struct Slot {
     /// Cached paint output from last frame
     cached_paint: Option<std::rc::Rc<crate::renderer::RenderNode>>,
     /// The interaction unit this node declares, if it is one. Descendants walk
-    /// up to the nearest, and resolve hover, press and focus from it.
-    control: Option<crate::widgets::Control>,
+    /// up to the nearest, and resolve hover, press and focus from it. Without
+    /// the control's widget, which is this one.
+    control: Option<crate::widgets::control::Declared>,
     /// Distance from this widget's top edge to the baseline of its first line
     /// of text, if it has one. Reported by leaves during layout and read by a
     /// parent aligning on `CrossAlignment::Baseline`.
@@ -249,7 +268,7 @@ impl Slot {
         for sized in self
             .sized
             .iter_mut()
-            .flat_map(|sized| sized.iter_mut().flatten())
+            .flat_map(|sized| sized.iter_mut().flatten().flatten())
         {
             sized.withdrawn = true;
         }
@@ -267,15 +286,35 @@ impl Slot {
         match kept {
             Kept::Laid => self.laid_out,
             Kept::Measured => self.measured,
-            Kept::LaidSize => self
-                .sized
-                .as_ref()
-                .and_then(|sized| sized[LayoutPass::Layout.index()]),
-            Kept::MeasuredSize => self
-                .sized
-                .as_ref()
-                .and_then(|sized| sized[LayoutPass::Measure.index()]),
+            Kept::LaidSize => self.read(LayoutPass::Layout, 0),
+            Kept::MeasuredSize => self.read(LayoutPass::Measure, 0),
+            Kept::LaidSizeBefore => self.read(LayoutPass::Layout, 1),
+            Kept::MeasuredSizeBefore => self.read(LayoutPass::Measure, 1),
         }
+    }
+
+    /// The read `pass` keeps at `age`: 0 the latest, 1 the one before it.
+    fn read(&self, pass: LayoutPass, age: usize) -> Option<CachedLayout> {
+        self.sized
+            .as_ref()
+            .and_then(|sized| sized[pass.index()][age])
+    }
+
+    /// Say `kept` answered: a read from before the latest one becomes the
+    /// latest, so the two kept are the two last asked for.
+    fn take_answer(&mut self, kept: Kept) {
+        let pass = match kept {
+            Kept::LaidSizeBefore => LayoutPass::Layout,
+            Kept::MeasuredSizeBefore => LayoutPass::Measure,
+            _ => {
+                self.answered = Some(kept);
+                return;
+            }
+        };
+        if let Some(sized) = &mut self.sized {
+            sized[pass.index()].swap(0, 1);
+        }
+        self.answered = Some(Kept::size(pass));
     }
 }
 
@@ -348,14 +387,17 @@ impl LayoutPass {
 /// Which of a widget's cached answers: what a pass that placed it answered, or
 /// what a read for a size alone answered in that pass.
 ///
-/// Four flat variants rather than a pass beside a kind, which would be two
-/// bytes where this is one: `Option<Kept>` is on every slot.
+/// Flat variants rather than a pass beside a kind, which would be two bytes
+/// where this is one: `Option<Kept>` is on every slot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kept {
     Laid,
     Measured,
     LaidSize,
     MeasuredSize,
+    /// The read before the latest, in each pass.
+    LaidSizeBefore,
+    MeasuredSizeBefore,
 }
 
 impl Kept {
@@ -367,11 +409,19 @@ impl Kept {
         }
     }
 
-    /// The answer a read for a size alone keeps in `pass`.
+    /// The answer the latest read for a size alone keeps in `pass`.
     fn size(pass: LayoutPass) -> Self {
         match pass {
             LayoutPass::Layout => Kept::LaidSize,
             LayoutPass::Measure => Kept::MeasuredSize,
+        }
+    }
+
+    /// The answer the read before it keeps.
+    fn size_before(pass: LayoutPass) -> Self {
+        match pass {
+            LayoutPass::Layout => Kept::LaidSizeBefore,
+            LayoutPass::Measure => Kept::MeasuredSizeBefore,
         }
     }
 }
@@ -1137,6 +1187,7 @@ impl Tree {
             measured: None,
             sized: None,
             placed_by: None,
+            left_first_offer: [false; 2],
             answered: None,
             measured_in: 0,
             cached_size: None,
@@ -1302,7 +1353,7 @@ impl Tree {
             // the least it can be, and its baseline.
             if let Some(idx) = self.get_dense_index(id) {
                 let slot = &mut self.dense[idx];
-                slot.answered = Some(answered);
+                slot.take_answer(answered);
                 slot.baseline = entry.baseline;
             }
             return Some(entry.size);
@@ -1540,7 +1591,8 @@ impl Tree {
     /// declarations beside it.
     pub(crate) fn set_control(&mut self, id: WidgetId, control: Option<crate::widgets::Control>) {
         if let Some(idx) = self.get_dense_index(id) {
-            self.dense[idx].control = control;
+            debug_assert!(control.is_none_or(|control| control.widget() == id));
+            self.dense[idx].control = control.map(crate::widgets::Control::declared);
         }
     }
 
@@ -1554,8 +1606,8 @@ impl Tree {
         let mut cursor = Some(id);
         while let Some(node) = cursor {
             let idx = self.get_dense_index(node)?;
-            if let Some(control) = self.dense[idx].control {
-                return Some(control);
+            if let Some(declared) = self.dense[idx].control {
+                return Some(declared.of(node));
             }
             cursor = self.dense[idx].parent;
         }
@@ -3292,7 +3344,13 @@ impl Tree {
         if self.sizing {
             // The box is kept once made: a child read first is read on every
             // pass its parent runs.
-            slot.sized.get_or_insert_default()[self.pass.index()] = Some(entry);
+            let reads = &mut slot.sized.get_or_insert_default()[self.pass.index()];
+            // The one at the same constraints is the one replaced; otherwise
+            // the older goes.
+            if reads[0].is_some_and(|latest| latest.constraints != constraints) {
+                reads[1] = reads[0];
+            }
+            reads[0] = Some(entry);
             slot.placed_by = None;
             slot.answered = Some(Kept::size(self.pass));
             return;
@@ -3368,8 +3426,43 @@ impl Tree {
         match self.sizing {
             true => placing
                 .or_else(|| answers(Kept::size(self.pass)))
-                .or_else(|| answers(Kept::size(self.pass.other()))),
+                .or_else(|| answers(Kept::size_before(self.pass)))
+                .or_else(|| answers(Kept::size(self.pass.other())))
+                .or_else(|| answers(Kept::size_before(self.pass.other()))),
             false => placing,
+        }
+    }
+
+    /// Whether the running pass last placed this widget with something other
+    /// than what its parent first offered it, as
+    /// [`note_first_offer`](Self::note_first_offer) said.
+    ///
+    /// A parent that may still change what it offers a child — a row that
+    /// can take room from it, or stretch it — guesses from this: a child it
+    /// left where it first offered it is placed there at once, and placed
+    /// again if the guess is wrong; one it moved is read with
+    /// [`LayoutCtx::measure_child`] and placed once the parent has decided.
+    /// So a child in flight is laid out once a frame as long as its parent
+    /// leaves it alone, and once a pass is placed once.
+    pub(crate) fn left_its_first_offer(&self, id: WidgetId) -> bool {
+        self.get_dense_index(id)
+            .is_some_and(|index| self.dense[index].left_first_offer[self.pass.index()])
+    }
+
+    /// Say the running pass placed `id` with `placed`, having first offered
+    /// it `first`. Nothing under a read, which places nothing.
+    pub(crate) fn note_first_offer(
+        &mut self,
+        id: WidgetId,
+        first: Constraints,
+        placed: Constraints,
+    ) {
+        if self.sizing {
+            return;
+        }
+        let pass = self.pass.index();
+        if let Some(index) = self.get_dense_index(id) {
+            self.dense[index].left_first_offer[pass] = first != placed;
         }
     }
 
@@ -3627,7 +3720,12 @@ mod tests {
     /// both on every frame, stopped having each answer evict the other; and
     /// to 280, for the pointer to the answers a layout reads a size alone from
     /// (#927) — boxed, since a whole entry beside the two would have been 48
-    /// bytes on every widget for the few that are read before they are placed.
+    /// bytes on every widget for the few that are read before they are placed;
+    /// and two bits a pass for whether it last left a widget where its parent
+    /// first offered it (#994), which is what a parent guesses from whether
+    /// to read a child or place it at once, found no padding left to absorb
+    /// them: the control the slot keeps stopped holding its widget's id,
+    /// which is always the slot's own, to make the room.
     #[test]
     fn a_slot_is_no_larger_than_its_cache_entries_leave_it() {
         assert!(

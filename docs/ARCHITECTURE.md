@@ -704,10 +704,11 @@ the pass (`Tree::depended_on_the_pass`), so a close or a collapsing exit
 is not cut off in its first frame. Until then each content axis keeps the
 size it last asked for, `ManagedSurface::content_size`.
 
-A third entry, one per pass, is for a layout that reads a child's size before
+A third entry, two per pass, is for a layout that reads a child's size before
 it decides the room it gives it — a bar row reading its ends unbounded, a
 wrapping `Flex` reading each child at its natural length before it breaks the
-lines. `LayoutCtx::measure_child` lays the child out in the pass that is
+lines, a row too short for its children reading one at its whole length and
+again at the length it keeps. `LayoutCtx::measure_child` lays the child out in the pass that is
 running, reading what it reads, but as a read: everything run under it keeps
 its answer in that entry, places nothing that stands — its `placed_by` is
 cleared, so the `layout_child` that places it afterwards, in the same pass,
@@ -722,9 +723,29 @@ on a settled pass it does not run. A read is answered from its pass's entry,
 the other pass's where nothing below is in flight, or any answer that places
 the widget, so a settled child is laid out by neither (#927). One per pass
 because a content-sized surface measures with no maximum on its content axis
-and lays out with one, so a read asks other constraints in each. Flutter keeps
-a box's dry layouts apart from its layout in the same way; a measure would not
-do, since it reads where an animation is going.
+and lays out with one, so a read asks other constraints in each. Two in each
+because that row asks two questions of one child every pass, and with one
+answer kept the second evicted the first: a read under other constraints than
+the latest pushes it back, and a hit on the older brings it to the front.
+Taffy keeps several measures a node for the same reason. Flutter keeps a box's
+dry layouts apart from its layout in the same way; a measure would not do,
+since it reads where an animation is going.
+
+A `Flex` places each child once a pass, with what its line finally offers it,
+and a `ZStack` a child that follows the stack's size on one axis once, at that
+size. Everything a widget decides while it is placed — damage, a slide, a size
+that follows its content, a signal it writes — is decided once, and a child
+placed twice under different constraints, which evicted itself, is not run
+twice whenever its parent is. A child the line may still move — take room
+from, or stretch — is read first and placed once the line has decided. Which
+ones it may move is guessed from what the same pass did last time, which the
+tree keeps on the child (`Tree::left_its_first_offer`): a child that pass left
+at its first offer is placed at once, so one in flight is laid out once a
+frame as it always was, however its parent's own offer moves. Kept per pass,
+because a box in flight is measured where it heads and laid out where it is,
+and a row can fit its children in one and not in the other. A wrong guess, on
+the pass a row starts taking room from a child, places that child twice; from
+the next pass on it is read (#994).
 
 ### Widgets written outside the crate
 
