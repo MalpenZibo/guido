@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use glyphon::{Color as GlyphonColor, Resolution, TextArea, TextBounds};
+use glyphon::{Color as GlyphonColor, TextArea, TextBounds};
 use wgpu::{
     BindGroup, Device, Extent3d, Queue, RenderPass, Texture, TextureDescriptor, TextureDimension,
     TextureFormat, TextureUsages,
@@ -158,6 +158,9 @@ impl TextQuadRenderer {
 
     /// Forget the last frame's quads.
     pub fn begin_frame(&mut self) {
+        if let Some(shaper) = &mut self.shaper {
+            shaper.begin_frame();
+        }
         self.quad.begin_frame();
     }
 
@@ -215,10 +218,12 @@ impl TextQuadRenderer {
     /// [`ImageQuadRenderer::prepare`](super::image_quad::ImageQuadRenderer::prepare)
     /// gives: the frame keeps one `Vec` of quads that every group addresses by
     /// range.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &Arc<Device>,
         queue: &Arc<Queue>,
+        encoder: &mut wgpu::CommandEncoder,
         entries: &[TextEntry],
         indices: &[usize],
         scale_factor: f32,
@@ -226,7 +231,7 @@ impl TextQuadRenderer {
     ) {
         out.extend(indices.iter().map(|&idx| {
             let entry = &entries[idx];
-            self.render_text_to_quad(device, queue, entry, scale_factor)
+            self.render_text_to_quad(device, queue, encoder, entry, scale_factor)
         }));
     }
 
@@ -235,6 +240,7 @@ impl TextQuadRenderer {
         &mut self,
         device: &Arc<Device>,
         queue: &Arc<Queue>,
+        encoder: &mut wgpu::CommandEncoder,
         entry: &TextEntry,
         scale_factor: f32,
     ) -> PreparedTextQuad {
@@ -365,15 +371,6 @@ impl TextQuadRenderer {
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // Update viewport
-        shaper.viewport.update(
-            queue,
-            Resolution {
-                width: tex_width,
-                height: tex_height,
-            },
-        );
-
         // Create text area
         let text_area = TextArea {
             buffer: &buffer,
@@ -395,7 +392,7 @@ impl TextQuadRenderer {
             custom_glyphs: &[],
         };
 
-        shaper.draw(device, queue, text_area, &view, "Text Texture");
+        shaper.draw(device, queue, encoder, text_area, &view, "Text Texture");
 
         // Create bind group
         let bind_group = self
@@ -526,6 +523,33 @@ impl TextQuadRenderer {
     }
 }
 
+/// What a frame does with its turned texts, for the tests: prepared in an
+/// encoder of the frame's, which is then submitted.
+#[cfg(test)]
+impl TextQuadRenderer {
+    fn prepare_submitted(
+        &mut self,
+        gpu: &super::GpuContext,
+        entries: &[TextEntry],
+        indices: &[usize],
+        scale_factor: f32,
+        out: &mut Vec<PreparedTextQuad>,
+    ) {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        self.prepare(
+            device,
+            queue,
+            &mut encoder,
+            entries,
+            indices,
+            scale_factor,
+            out,
+        );
+        gpu.queue.submit([encoder.finish()]);
+    }
+}
+
 /// The rasterized-texture cache gives back what a frame stopped asking for.
 ///
 /// Every entry holds a GPU texture and a bind group, so a cache that only ever
@@ -567,7 +591,7 @@ mod the_texture_cache_gives_back_what_a_frame_stopped_asking_for {
         let every = (0..crowd.len()).collect::<Vec<_>>();
         let mut quads = Vec::new();
         renderer.begin_frame();
-        renderer.prepare(&gpu.device, &gpu.queue, &crowd, &every, 1.0, &mut quads);
+        renderer.prepare_submitted(&gpu, &crowd, &every, 1.0, &mut quads);
         renderer.end_frame(0);
         assert_eq!(
             renderer.text_cache.len(),
@@ -578,7 +602,7 @@ mod the_texture_cache_gives_back_what_a_frame_stopped_asking_for {
         quads.clear();
         let after = [labelled("a label the frame before never asked for".into())];
         renderer.begin_frame();
-        renderer.prepare(&gpu.device, &gpu.queue, &after, &[0], 1.0, &mut quads);
+        renderer.prepare_submitted(&gpu, &after, &[0], 1.0, &mut quads);
         renderer.end_frame(0);
         assert_eq!(
             renderer.text_cache.len(),
@@ -618,7 +642,7 @@ mod a_texture_nobody_draws_is_released {
         renderer.begin_frame();
         let every = (0..texts.len()).collect::<Vec<_>>();
         let mut quads = Vec::new();
-        renderer.prepare(&gpu.device, &gpu.queue, texts, &every, 1.0, &mut quads);
+        renderer.prepare_submitted(gpu, texts, &every, 1.0, &mut quads);
         drop(quads);
         renderer.end_frame(surface);
     }
@@ -658,7 +682,7 @@ mod a_texture_nobody_draws_is_released {
             renderer.begin_frame();
             let mut quads = Vec::new();
             let texts = [turned(height as f32)];
-            renderer.prepare(&gpu.device, &gpu.queue, &texts, &[0], 1.0, &mut quads);
+            renderer.prepare_submitted(&gpu, &texts, &[0], 1.0, &mut quads);
             let texture = std::rc::Rc::as_ptr(&quads[0].cached);
             assert_eq!(
                 *first.get_or_insert(texture),
@@ -689,7 +713,7 @@ mod a_texture_nobody_draws_is_released {
             renderer.begin_frame();
             let mut quads = Vec::new();
             let texts = [paragraph(height)];
-            renderer.prepare(&gpu.device, &gpu.queue, &texts, &[0], 1.0, &mut quads);
+            renderer.prepare_submitted(&gpu, &texts, &[0], 1.0, &mut quads);
             let texture = std::rc::Rc::clone(&quads[0].cached);
             drop(quads);
             renderer.end_frame(BAR);
@@ -757,23 +781,20 @@ mod a_texture_nobody_draws_is_released {
     }
 }
 
-/// The glyph atlas behind the textures holds one text's glyphs, not every
-/// text's — see `the_glyph_atlas_holds_a_frame_not_a_history` in `text.rs`, whose pages this
+/// The glyph atlas behind the textures holds one frame's glyphs, not every
+/// frame's — see `the_glyph_atlas_holds_a_frame_not_a_history` in `text.rs`, whose pages this
 /// draws turned instead of upright.
 #[cfg(test)]
-mod the_glyph_atlas_holds_a_text_not_a_history {
+mod the_glyph_atlas_holds_a_frame_not_a_history {
     use super::{Shaper, TextQuadRenderer};
     use crate::renderer::GpuContext;
     use crate::renderer::text::the_glyph_atlas_holds_a_frame_not_a_history::{
-        holds_one_page, page,
+        holds_one_page, page, pages,
     };
     use crate::transform::Transform;
 
-    /// The atlas a fresh renderer holds after drawing `frames`, one frame
-    /// each — and only the atlas: the textures it rasterized are given back
-    /// before the device is asked.
-    fn atlas_after(gpu: &GpuContext, frames: &[String]) -> isize {
-        let before = gpu.texture_bytes();
+    /// A renderer drawing with the vendored font, on a page's screen.
+    pub(super) fn renderer(gpu: &GpuContext) -> TextQuadRenderer {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let mut renderer = TextQuadRenderer::new(
             &gpu.device,
@@ -784,12 +805,21 @@ mod the_glyph_atlas_holds_a_text_not_a_history {
         shaper.font_system = crate::renderer::text::vendored_font_system();
         renderer.shaper = Some(shaper);
         renderer.set_screen_size(1200.0, 60.0);
+        renderer
+    }
+
+    /// The atlas a fresh renderer holds after drawing `frames`, one frame
+    /// each — and only the atlas: the textures it rasterized are given back
+    /// before the device is asked.
+    fn atlas_after(gpu: &GpuContext, frames: &[String]) -> isize {
+        let before = gpu.texture_bytes();
+        let mut renderer = renderer(gpu);
         let mut quads = Vec::new();
         for text in frames {
             renderer.begin_frame();
             quads.clear();
             let texts = [page(text, Transform::rotate_degrees(10.0))];
-            renderer.prepare(&gpu.device, &gpu.queue, &texts, &[0], 1.0, &mut quads);
+            renderer.prepare_submitted(gpu, &texts, &[0], 1.0, &mut quads);
             renderer.upload(&gpu.device, &gpu.queue);
         }
         quads.clear();
@@ -800,6 +830,80 @@ mod the_glyph_atlas_holds_a_text_not_a_history {
     #[test]
     fn a_turned_text_that_changes_every_frame_needs_no_more_atlas_than_one_frame() {
         holds_one_page(atlas_after);
+    }
+
+    /// The other half of the same rule: a frame's texts are drawn by its one
+    /// submit, after every upload it queued, so no glyph one of them uses may
+    /// be evicted for another's before then. Trimmed after each text, the
+    /// pages below would take turns in one page's slots and the earlier
+    /// textures would sample the later glyphs (#1004).
+    #[test]
+    fn a_frame_keeps_every_glyph_its_texts_use_until_it_is_drawn() {
+        let Some(gpu) = crate::or_skip(GpuContext::try_new()) else {
+            return;
+        };
+        let in_one_frame = |texts: &[String]| {
+            let before = gpu.texture_bytes();
+            let mut renderer = renderer(&gpu);
+            let texts: Vec<_> = texts
+                .iter()
+                .map(|text| page(text, Transform::rotate_degrees(10.0)))
+                .collect();
+            let indices: Vec<usize> = (0..texts.len()).collect();
+            let mut quads = Vec::new();
+            renderer.begin_frame();
+            renderer.prepare_submitted(&gpu, &texts, &indices, 1.0, &mut quads);
+            quads.clear();
+            renderer.text_cache.clear();
+            gpu.texture_bytes() - before
+        };
+        let pages = pages();
+        let one = in_one_frame(&pages[..1]);
+        assert!(one > 0, "the device counted no texture memory at all");
+        let every = in_one_frame(&pages);
+        assert!(
+            every > one,
+            "{} pages drawn in one frame fit in one page's atlas ({one} bytes): \
+             their glyphs took turns in the same slots",
+            pages.len()
+        );
+    }
+}
+
+/// The texts a frame turns are drawn into their textures from the frame's own
+/// encoder. wgpu keeps every encoder it has made for reuse and never frees
+/// one, and the driver keeps the memory behind each: an encoder per text left
+/// a rebuild of a few hundred labels holding that many for good (#1004).
+#[cfg(all(test, feature = "render-stats"))]
+mod a_frame_takes_no_encoder_per_text {
+    use super::the_glyph_atlas_holds_a_frame_not_a_history::renderer;
+    use crate::renderer::GpuContext;
+    use crate::renderer::text::the_glyph_atlas_holds_a_frame_not_a_history::page;
+    use crate::transform::Transform;
+
+    #[test]
+    fn fifty_turned_texts_in_one_frame_make_no_encoder_of_their_own() {
+        let Some(gpu) = crate::or_skip(GpuContext::try_new()) else {
+            return;
+        };
+        let mut renderer = renderer(&gpu);
+        let texts: Vec<_> = (0..50)
+            .map(|n| page(&format!("label {n}"), Transform::rotate_degrees(10.0)))
+            .collect();
+        let indices: Vec<usize> = (0..texts.len()).collect();
+        crate::render_stats::reset_stats();
+
+        renderer.begin_frame();
+        let mut quads = Vec::new();
+        renderer.prepare_submitted(&gpu, &texts, &indices, 1.0, &mut quads);
+
+        assert_eq!(quads.len(), texts.len(), "every text was turned");
+        assert_eq!(
+            crate::render_stats::get_stats().submits,
+            0,
+            "turning {} texts submitted on its own, not in the frame",
+            texts.len()
+        );
     }
 }
 
@@ -826,7 +930,7 @@ mod nothing_turned_nothing_built {
         let mut quads = Vec::new();
         for _ in 0..3 {
             renderer.begin_frame();
-            renderer.prepare(&gpu.device, &gpu.queue, &[], &[], 1.0, &mut quads);
+            renderer.prepare_submitted(&gpu, &[], &[], 1.0, &mut quads);
             renderer.upload(&gpu.device, &gpu.queue);
         }
         assert_eq!(

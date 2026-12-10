@@ -232,6 +232,11 @@ pub struct StatsSnapshot {
     /// costs wgpu allocations of its own whatever it draws, so this is the
     /// count a change that batches them has to move.
     pub backdrop_passes: u64,
+    /// The command buffers submitted to the GPU. wgpu keeps every command
+    /// encoder it has made for reuse and never frees one, so the most a stretch
+    /// of frames had in flight at once is what the process holds afterwards
+    /// (#1004): a frame should submit once, whatever it draws.
+    pub submits: u64,
     /// The fills and strokes drawn, and how many were tessellated.
     pub path_meshes: PathMeshes,
     /// What the layers these frames composited cost.
@@ -354,6 +359,7 @@ mod inner {
         quad_allocations: GpuAllocations,
         backdrop_allocations: GpuAllocations,
         backdrop_passes: u64,
+        submits: u64,
         path_meshes: PathMeshes,
         layers: LayerWork,
         // Report timing
@@ -402,6 +408,7 @@ mod inner {
                 quad_allocations: GpuAllocations::default(),
                 backdrop_allocations: GpuAllocations::default(),
                 backdrop_passes: 0,
+                submits: 0,
                 path_meshes: PathMeshes::default(),
                 layers: LayerWork::default(),
                 last_print: Instant::now(),
@@ -604,6 +611,14 @@ mod inner {
         });
     }
 
+    /// Record a command buffer submitted to the GPU.
+    #[inline]
+    pub fn record_submit() {
+        STATS.with(|s| {
+            s.borrow_mut().submits += 1;
+        });
+    }
+
     /// Record a fill or stroke drawn: from the cache, or tessellated.
     #[inline]
     pub fn record_path_mesh(reused: bool) {
@@ -668,6 +683,7 @@ mod inner {
                 quad_allocations: stats.quad_allocations,
                 backdrop_allocations: stats.backdrop_allocations,
                 backdrop_passes: stats.backdrop_passes,
+                submits: stats.submits,
                 path_meshes: stats.path_meshes,
                 layers: stats.layers,
             }
@@ -831,6 +847,9 @@ mod inner {
             if stats.backdrop_passes > 0 {
                 eprintln!("  backdrop passes: {}", stats.backdrop_passes);
             }
+            if stats.submits > 0 {
+                eprintln!("  submits: {}", stats.submits);
+            }
             if stats.backdrop_allocations != GpuAllocations::default() {
                 eprintln!(
                     "  backdrop allocations: buffers={} bind_groups={}",
@@ -949,6 +968,10 @@ pub fn record_backdrop_allocation(_object: GpuObject) {}
 #[cfg(not(feature = "render-stats"))]
 #[inline(always)]
 pub fn record_backdrop_pass() {}
+
+#[cfg(not(feature = "render-stats"))]
+#[inline(always)]
+pub fn record_submit() {}
 
 #[cfg(not(feature = "render-stats"))]
 #[inline(always)]

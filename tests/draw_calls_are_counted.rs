@@ -127,6 +127,36 @@ fn backdrop_passes_and_transformed_text_are_counted_under_their_own_pipelines() 
     assert_eq!(stats.backdrop_passes, 3 + 1);
 }
 
+/// Every text a frame turns or frosts is drawn into its texture in the
+/// frame's one encoder, so the frame submits once however many there are
+/// (#1004): wgpu keeps every encoder it has made and never frees one.
+#[test]
+fn a_frame_that_turns_and_frosts_texts_submits_once() {
+    let Some(stats) = first_frame(|| {
+        container()
+            .layout(Flex::row().spacing(4.0))
+            .children((0..6).map(|n| {
+                container()
+                    .rotate(10.0)
+                    .child(text(format!("turned {n}")))
+                    .into_any()
+            }))
+            .children((0..3).map(|n| text(format!("frost {n}")).backdrop_blur(4.0).into_any()))
+    }) else {
+        return;
+    };
+
+    assert_eq!(
+        stats.draw_calls.text_quads, 6,
+        "the turned texts were not turned"
+    );
+    assert!(
+        stats.backdrop_passes > 0,
+        "the frosted texts were not frosted"
+    );
+    assert_eq!(stats.submits, 1);
+}
+
 /// A widget that draws one path, or one arc, in a 16×16 box.
 enum Drawn {
     Line,
