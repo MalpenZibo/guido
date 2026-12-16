@@ -484,18 +484,25 @@ impl MergeRecord {
         let inverse = shape.to_local(scale)?;
         let opacity = opacity * member.opacity;
         let premultiplied = |c: Color| c.scale_alpha(opacity).premultiplied();
-        let border = border.or(member.border);
+        // Each length in the pixels of the space it was declared in: what is
+        // the container's goes with the container, a member's own border with
+        // the member.
+        let to_pixels = scale * placement.extract_scale();
+        let container_to_pixels = scale * world.extract_scale();
+        let border = border
+            .map(|b| b.scaled(container_to_pixels))
+            .or(member.border.map(|b| b.scaled(to_pixels)));
         let r = member.rect;
         Some(Self {
             rect: [r.x, r.y, r.width, r.height],
             radii: member.radius.to_array(),
             inverse: inverse.data,
             curvature: member.curvature,
-            to_pixels: scale * placement.extract_scale(),
+            to_pixels,
             fill: premultiplied(member.color),
             border_color: border.map_or([0.0; 4], |b| premultiplied(b.color)),
-            border_width: border.map_or(0.0, |b| b.width * scale),
-            smoothing: distance.max(0.0) * scale,
+            border_width: border.map_or(0.0, |b| b.width),
+            smoothing: distance.max(0.0) * container_to_pixels,
             next: NO_MERGE,
             _pad: 0,
         })
@@ -545,6 +552,30 @@ mod tests {
             shader.contains(&format!("const MAX_MERGED: u32 = {MAX_MEMBERS}u;")),
             "`MAX_MERGED` in shader.wgsl is not `MAX_MEMBERS`"
         );
+    }
+
+    /// A length goes with the space it was declared in: the distance and the
+    /// container's border with the container, a member's border with the
+    /// member, whose own scale is no concern of the others'.
+    #[test]
+    fn each_length_is_carried_by_the_space_it_was_declared_in() {
+        let member = MergeMember {
+            rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+            radius: CornerRadii::uniform(4.0),
+            curvature: 1.0,
+            color: Color::RED,
+            border: Some(Border::new(2.0, Color::BLUE)),
+            placement: Transform::scale(3.0),
+            opacity: 1.0,
+        };
+        let world = Transform::scale(2.0);
+        let record =
+            |border| MergeRecord::new(&member, &world, border, 1.0, 8.0, 1.5).expect("it has area");
+
+        let own = record(None);
+        assert_eq!((own.smoothing, own.border_width), (24.0, 18.0));
+        let container = record(Some(Border::new(5.0, Color::RED)));
+        assert_eq!((container.smoothing, container.border_width), (24.0, 15.0));
     }
 
     fn background(rect: Rect, color: Color, border: Option<Border>) -> Rc<DrawCommand> {
@@ -951,8 +982,8 @@ mod tests {
             MergeRecord::new(&member, &Transform::scale(2.0), None, 0.5, 12.0, 2.0).unwrap();
         assert_eq!(record.fill, [0.125, 0.0625, 0.0, 0.125]);
         assert_eq!(record.border_color, [0.0, 0.0, 0.25, 0.25]);
-        assert_eq!(record.border_width, 3.0);
-        assert_eq!(record.smoothing, 24.0);
+        assert_eq!(record.border_width, 6.0);
+        assert_eq!(record.smoothing, 48.0);
         assert_eq!(record.to_pixels, 4.0, "the surface's scale and the world's");
 
         let framed = MergeRecord::new(

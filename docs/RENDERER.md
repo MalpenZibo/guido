@@ -954,7 +954,11 @@ binding 2 and chained by `next` as a clip chain is. Each record carries what a
 clip record does — the rect, the radii, the curvature and the
 physical-to-member map — plus `to_pixels`, which brings each member's distance
 to physical pixels so they can be compared, the premultiplied fill and border
-colour, and the border width.
+colour, and the border width. Being in world pixels already, it carries each
+length by the scale of the space it was declared in: the distance and the
+container's border by the container's, a member's own border by the member's
+(#1014). The shadow is the instance's, and `Shadow::carried_by` turns and scales
+it the same way.
 
 **Its own fragment entry point.** Merged instances are drawn by a second
 pipeline: the same `vs_main`, and `fs_merged` in place of `fs_main`. A shape

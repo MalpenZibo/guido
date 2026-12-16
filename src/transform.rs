@@ -460,6 +460,14 @@ impl Transform {
         (a * x + b * y + tx, c * x + d * y + ty)
     }
 
+    /// Where this transform points an offset: its linear part alone, since an
+    /// offset is from a place rather than at one.
+    #[inline]
+    pub(crate) fn transform_vector(&self, x: f32, y: f32) -> (f32, f32) {
+        let [a, b, _, c, d, _] = self.data;
+        (a * x + b * y, c * x + d * y)
+    }
+
     /// Check if this is the identity transform
     #[inline]
     pub fn is_identity(&self) -> bool {

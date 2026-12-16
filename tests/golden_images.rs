@@ -5367,6 +5367,126 @@ fn nothing_drawn_in(pixels: &Pixels, xs: Range<u32>, ys: Range<u32>, what: &str)
     );
 }
 
+const EDGE: Color = Color::rgb(0.30, 0.55, 0.90);
+const CAST: Shadow = Shadow::new((6.0, 10.0), 4.0, 1.0, Color::rgb(0.9, 0.2, 0.2));
+
+/// The neck of [`merged_pills_at_three_gaps`], with a shadow cast to one side
+/// and a border: the container's own, along the merged outline, or each
+/// pill's.
+fn edged_pills(container_border: bool) -> Container {
+    let edge = |c: Container| c.border(3.0, EDGE);
+    let pill = || container().background(PILL);
+    let row = if container_border {
+        edge(pills(pill(), pill(), 6.0))
+    } else {
+        pills(edge(pill()), edge(pill()), 6.0)
+    };
+    row.merge_children(MERGE_DISTANCE).shadow(CAST)
+}
+
+/// `what` in the middle of a box `size` large.
+fn centred(what: Container, size: (f32, f32)) -> Container {
+    box_of(size.0, size.1)
+        .layout(ZStack::new().align(Alignment::CENTER))
+        .child(what)
+}
+
+/// A merged shape under a scale of 2 is the one a surface at scale 2 draws of
+/// it at rest: the neck, the border and the shadow are as much of the shape as
+/// the boxes are.
+#[test]
+fn a_merged_shape_scaled_is_the_shape_at_that_size() {
+    const NAME: &str = "a_merged_shape_scaled_is_the_shape_at_that_size";
+    let Some((ctx, _)) = rasterizer(NAME) else {
+        return;
+    };
+    let (w, h) = (180.0, 90.0);
+    for container_border in [true, false] {
+        let at_rest = centred(edged_pills(container_border), (w, h));
+        let scaled = centred(edged_pills(container_border).scale(2.0), (w * 2.0, h * 2.0));
+        let expected = render_with_own_renderer(ctx, at_rest, (w, h), 2.0, BACKDROP);
+        let drawn = render_with_own_renderer(ctx, scaled, (w * 2.0, h * 2.0), 1.0, BACKDROP);
+        if let Some(report) = differences(NAME, &expected, &drawn) {
+            panic!("with the container's border: {container_border}: {report}");
+        }
+    }
+}
+
+/// Merged with nothing, a member is the box it would be alone, its container's
+/// border and shadow the box's own — scaled, turned, or both.
+///
+/// To the antialiasing: the two shaders find the width of a rounded corner's
+/// edge differently, so a transform is held to what they differ by at rest.
+#[test]
+fn a_merged_shape_of_one_is_a_box_under_any_transform() {
+    const NAME: &str = "a_merged_shape_of_one_is_a_box_under_any_transform";
+    let Some((ctx, _)) = rasterizer(NAME) else {
+        return;
+    };
+    let edge = |c: Container| c.border(3.0, EDGE).shadow(CAST);
+    let size = (240.0, 200.0);
+    let apart = |scale: (f32, f32), turn: f32| {
+        let render = |what: Container| {
+            let view = centred(what.scale(scale).rotate(turn), size);
+            render_with_own_renderer(ctx, view, size, 1.0, BACKDROP)
+        };
+        let fill = || swatch(80.0, 36.0, PILL).corners(12.0);
+        let alone = render(edge(fill()));
+        let merged = render(edge(
+            container().merge_children(MERGE_DISTANCE).child(fill()),
+        ));
+        let deltas = alone.data.iter().zip(&merged.data);
+        deltas.map(|(a, m)| a.abs_diff(*m)).max().unwrap_or(0)
+    };
+    let at_rest = apart((1.0, 1.0), 0.0);
+    assert!(at_rest < 64, "{at_rest} apart before any transform");
+    for (scale, turn) in [
+        ((0.5, 0.5), 0.0),
+        ((2.0, 2.0), 0.0),
+        ((1.0, 1.0), 90.0),
+        ((1.5, 1.5), 30.0),
+        ((-1.0, 1.0), 0.0),
+        ((2.0, 1.0), 0.0),
+    ] {
+        let worst = apart(scale, turn);
+        assert!(
+            worst <= at_rest + TOLERANCE,
+            "{worst} apart at a scale of {scale:?}, turned {turn}, and {at_rest} at rest"
+        );
+    }
+}
+
+/// Two pills and their neck at rest, half as large, and larger and turned, and
+/// beside them a pill scaled alone, whose own border goes with it
+/// while the distance stays the container's.
+#[test]
+fn merged_pills_under_a_transform() {
+    const NAME: &str = "merged_pills_under_a_transform";
+    let Some((ctx, adapter)) = rasterizer(NAME) else {
+        return;
+    };
+    let cell = |what: Container| centred(what, (200.0, 130.0));
+    let bordered = || container().background(PILL).border(2.0, EDGE);
+    let view = container()
+        .layout(Flex::column())
+        .child(
+            container()
+                .layout(Flex::row())
+                .child(cell(edged_pills(true)))
+                .child(cell(edged_pills(true).scale(0.5))),
+        )
+        .child(
+            container()
+                .layout(Flex::row())
+                .child(cell(edged_pills(false).scale(1.3).rotate(25.0)))
+                .child(cell(
+                    pills(bordered(), bordered().scale(1.5), 14.0).merge_children(MERGE_DISTANCE),
+                )),
+        );
+    let pixels = render_with_own_renderer(ctx, view, (400.0, 260.0), 1.0, BACKDROP);
+    assert_golden(NAME, adapter, pixels);
+}
+
 /// A 160 × 36 bar, merged at 32 with `member` centred inside it — the case of
 /// a details pill going back into the bar it came out of (#918).
 fn bar_holding(member: Container) -> Container {

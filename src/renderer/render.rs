@@ -24,7 +24,7 @@ use super::path_pipeline::PathRenderer;
 use super::text::TextRenderState;
 use super::text_mask::{MaskSpec, TextMaskRenderer};
 use super::text_quad::{PreparedTextQuad, TextQuadRenderer};
-use super::types::TextEntry;
+use super::types::{Shadow, TextEntry};
 use crate::render_stats::{self, Pipeline};
 use crate::shape::PlacedShape;
 use crate::widgets::{Color, Rect};
@@ -1464,15 +1464,15 @@ fn merged_instances(
     if let Some(clip) = cmd.clip() {
         instance = instance.with_clip(&clip, scale);
     }
+    // In world space too, so the shadows are carried there as the box is.
     let shadows = shadows.as_slice();
+    let casting = |s: &Shadow| instance.with_shadow(&s.carried_by(&cmd.world_transform), scale);
     for further in shadows.iter().skip(1).rev() {
-        let mut alone = instance.with_shadow(further, scale).faded(cmd.opacity);
+        let mut alone = casting(further).faded(cmd.opacity);
         alone.shape_kind |= super::gpu::SHADOW_ONLY;
         out.push(alone);
     }
-    if let Some(shadow) = shadows.first() {
-        instance = instance.with_shadow(shadow, scale);
-    }
+    let instance = shadows.first().map_or(instance, casting);
     out.push(instance.faded(cmd.opacity));
 }
 
