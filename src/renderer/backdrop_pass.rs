@@ -133,7 +133,8 @@ pub struct BackdropRegion {
     /// zero — which says "a plain frame", not "a field nobody filled".
     pub shape: PlacedShape,
     /// Physical pixels per logical one. The pass needs it to place `shape` on
-    /// the target and to scale the radius; `shape` itself must stay logical.
+    /// the target and, through [`pixels_per_unit`](Self::pixels_per_unit), to scale the
+    /// radius; `shape` itself must stay logical.
     pub scale: f32,
     /// Blur radius, logical like the shape.
     pub radius: f32,
@@ -160,6 +161,13 @@ pub struct BackdropRegion {
 }
 
 impl BackdropRegion {
+    /// Physical pixels per unit of the widget's own space, which its radius is
+    /// in: the surface's scale and the transform that placed the shape. One
+    /// factor where the axes differ, the mean of the two.
+    pub(crate) fn pixels_per_unit(&self) -> f32 {
+        self.scale * self.shape.placement.extract_scale()
+    }
+
     /// The box on the target the effect may touch, in physical pixels.
     ///
     /// Derived from the shape rather than handed in beside it: a viewport has
@@ -907,8 +915,11 @@ impl BackdropRenderer {
         };
         // Radius shrinks with the working texture; the downsample already
         // spent the rest of it.
-        let BlurPlan { sigma, taps, .. } =
-            BlurPlan::shrunk(frost.region.radius, frost.region.scale, WORKING_SCALE);
+        let BlurPlan { sigma, taps, .. } = BlurPlan::shrunk(
+            frost.region.radius,
+            frost.region.pixels_per_unit(),
+            WORKING_SCALE,
+        );
         let shrunk = |at: u32, span: u32, room: u32| {
             let span = (span / WORKING_SCALE).max(1);
             ((at / WORKING_SCALE).min(room - span), span)

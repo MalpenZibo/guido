@@ -2874,6 +2874,41 @@ fn backdrop_blur_follows_its_shape_at_scale_2x() {
     );
 }
 
+/// A frosted panel drawn at half its size is the picture of one half the size,
+/// glass and all: its blur is in its own units, as its corners and border are.
+///
+/// Held against each other and not against a reference, which says what is
+/// meant: a radius that ignored the transform would frost the first as a panel
+/// twice its size.
+#[test]
+fn a_backdrop_blur_shrinks_with_its_panel() {
+    let name = "a_backdrop_blur_shrinks_with_its_panel";
+    let Some((ctx, _)) = rasterizer(name) else {
+        return;
+    };
+    // `k` times every length the panel has, drawn at `1 / k` of that.
+    let scene = |k: f32| {
+        let panel = box_of(80.0 * k, 60.0 * k)
+            .corners(12.0 * k)
+            .border(2.0 * k, Color::rgba(1.0, 1.0, 1.0, 0.55))
+            .scale(1.0 / k)
+            .backdrop_blur(BackdropBlur::new(8.0 * k).sources(BackdropSources::SURFACE));
+        container()
+            .width(fill())
+            .height(fill())
+            .layout(ZStack::new().align(Alignment::CENTER))
+            .child(stripes(200.0, 14, 14.0))
+            .child(panel)
+    };
+    let draw = |k| render_with_own_renderer(ctx, scene(k), (200.0, 160.0), 1.0, BACKDROP);
+    let as_written = draw(1.0);
+    for k in [2.0, 0.5] {
+        if let Some(report) = differences(&format!("{name}.{k}"), &as_written, &draw(k)) {
+            panic!("a panel {k} times the size, drawn at 1 / {k}, is frosted otherwise: {report}");
+        }
+    }
+}
+
 /// A backdrop blur is cut by its scroller's shape, not by the box around it.
 ///
 /// The backdrop pass was the last consumer to test a clip as four numbers.

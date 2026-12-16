@@ -358,6 +358,15 @@ pub(crate) fn gather(
         for (child, command, _) in own_blurs.iter().filter(|(_, _, own)| *own == first) {
             taken[*child].push(*command);
         }
+        // In the first member's units, as its radius is. Told apart above by what
+        // each declares, so one that scales as it is pressed stays merged.
+        let carried = members
+            .first()
+            .map_or(1.0, |member| member.placement.extract_scale());
+        let first = BackdropBlur {
+            radius: first.radius * carried,
+            ..first
+        };
         blur = merged_blur(&members, merge, first);
     }
 
@@ -759,6 +768,23 @@ mod tests {
                 "member {index}'s own blur is still drawn"
             );
         }
+    }
+
+    /// A member's radius is in its own units, as it is drawn alone: scaled with
+    /// the member, and once, however often the blur is cut again.
+    #[test]
+    fn a_merged_blur_is_carried_by_its_members_scale() {
+        let mut group = RenderNode::new(0);
+        for at in [0.0, 26.0, 52.0] {
+            let mut member = frosted((at, 0.0), 24.0);
+            Rc::get_mut(&mut member).unwrap().local_transform =
+                Transform::translate(at, 0.0).then(&Transform::scale(0.5));
+            group.children.push(member);
+        }
+        let gathered = gather(&group, &MERGE, |_| panic!("nothing is left out")).unwrap();
+        assert_eq!(outline(gathered.blur.as_deref().unwrap()).1, 12.0);
+        let rest = gathered.without(&[2]).1.expect("two members are left");
+        assert_eq!(outline(&rest).1, 12.0);
     }
 
     /// A member whose blur differs from the first member's is drawn on its

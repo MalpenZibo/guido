@@ -68,7 +68,8 @@ and its inset ones over it, inside the child's box.
 
 Children that each blur their backdrop with the same `backdrop_blur` blur it
 as one shape: the frost follows the merged outline, neck included, so a
-translucent fill reads the same along the whole of it.
+translucent fill reads the same along the whole of it. Children under a scale are
+frosted by the first child's.
 
 ```rust
 # extern crate guido;

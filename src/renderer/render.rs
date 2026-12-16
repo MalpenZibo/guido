@@ -1776,6 +1776,33 @@ mod tests {
         }
     }
 
+    /// The radius is carried by the transform the letters are carried by, on
+    /// top of the surface's scale: a text drawn at half its size has half the
+    /// frost, and one that is only moved or turned has all of it.
+    #[test]
+    fn the_radius_is_in_the_texts_own_units() {
+        let per_unit = |transform, scale| {
+            let cmd = frosted(Rect::new(10.0, 20.0, 100.0, 30.0), transform);
+            let frost = command_to_text_backdrop(&cmd, scale).expect("a frost");
+            frost.region.pixels_per_unit()
+        };
+        for (transform, carried) in [
+            (Transform::IDENTITY, 1.0),
+            (Transform::translate(7.0, 3.0), 1.0),
+            (Transform::rotate_degrees(30.0), 1.0),
+            (Transform::scale(0.5), 0.5),
+            (Transform::scale_xy(4.0, 1.0), 2.0),
+        ] {
+            for scale in [1.0, 2.0] {
+                let got = per_unit(transform, scale);
+                assert!(
+                    (got - carried * scale).abs() < 1e-5,
+                    "{transform:?} at {scale}: {got}"
+                );
+            }
+        }
+    }
+
     /// The surface scale reaches the viewport and the mask's density. It does
     /// *not* reach the radius or the shape: those stay logical, and the scale
     /// travels beside them so the pass can apply it once, where it also places
