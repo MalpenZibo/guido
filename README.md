@@ -105,6 +105,7 @@ There are over sixty under `examples/`; the book's [Running Examples](https://ma
 - **component_example** - Reusable components with reactive props
 - **children_example** - Dynamic lists with keyed reconciliation
 - **image_example** - Raster and SVG images with content fit modes
+- **video_example** - A video with its controls (requires `--features video` and a file to play)
 - **scroll_example** - Scrollable containers with custom scrollbar styling
 - **scroll_mixed_content** - Scrolling with text, text input, and images combined
 - **text_styling_example** - Font families and weights for text styling
@@ -124,6 +125,7 @@ For working on Guido itself:
 - [Reactive System](docs/REACTIVE.md) - Signals, computed values, and effects
 - [Styling Guide](docs/STYLING.md) - Colors, gradients, borders, and corners
 - [Image Widget](docs/IMAGES.md) - Displaying raster and SVG images
+- [Video Widget](docs/VIDEO.md) - Playing a file with GStreamer, behind the `video` feature
 
 ## Requirements
 

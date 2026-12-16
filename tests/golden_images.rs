@@ -7032,3 +7032,122 @@ fn a_natural_child_is_cut_by_its_rounded_parent() {
             .child(island(80.0, Length::default())),
     );
 }
+
+/// A frame of eight bars, each the same colour whatever it is written in: the
+/// samples differ with `colour`, and what is drawn must not (#1008).
+///
+/// Its rows are longer than what they hold, as a decoder's are, and the bytes
+/// past the end are a colour of their own that must not show.
+#[cfg(all(feature = "video", feature = "testing"))]
+fn bars(colour: guido::testing::VideoColour) -> guido::testing::VideoFrame {
+    use guido::testing::{VideoFrame, VideoMatrix};
+    const BARS: [[f32; 3]; 8] = [
+        [1.0, 1.0, 1.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 1.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.2, 0.2, 0.2],
+    ];
+    let (kr, kb) = match colour.matrix {
+        VideoMatrix::Bt601 => (0.299, 0.114),
+        VideoMatrix::Bt709 => (0.2126, 0.0722),
+        VideoMatrix::Bt2020 => (0.2627, 0.0593),
+    };
+    let samples = BARS.map(|[r, g, b]| {
+        let y = kr * r + (1.0 - kr - kb) * g + kb * b;
+        let (u, v) = ((b - y) / (2.0 - 2.0 * kb), (r - y) / (2.0 - 2.0 * kr));
+        let (black, luma, chroma) = if colour.full_range {
+            (0.0, 255.0, 255.0)
+        } else {
+            (16.0, 219.0, 224.0)
+        };
+        [black + luma * y, 128.0 + chroma * u, 128.0 + chroma * v]
+            .map(|sample: f32| sample.round().clamp(0.0, 255.0) as u8)
+    });
+    let (width, height, stride) = (64, 24, 80);
+    let row = |each: &dyn Fn(usize) -> Vec<u8>| {
+        let mut row: Vec<u8> = (0..8).flat_map(each).collect();
+        row.resize(stride as usize, 255);
+        row
+    };
+    VideoFrame::nv12(
+        (width, height),
+        colour,
+        Default::default(),
+        (
+            row(&|bar| vec![samples[bar][0]; 8]).repeat(height as usize),
+            stride,
+        ),
+        (
+            row(&|bar| samples[bar][1..].repeat(4)).repeat(height as usize / 2),
+            stride,
+        ),
+    )
+}
+
+/// The same eight bars, in each way of saying a colour a file may use.
+#[test]
+#[cfg(all(feature = "video", feature = "testing"))]
+fn a_video_is_drawn_in_its_own_colours() {
+    use guido::testing::{VideoColour, VideoMatrix, video_frames};
+    let rows = [VideoMatrix::Bt601, VideoMatrix::Bt709]
+        .into_iter()
+        .flat_map(|matrix| [false, true].map(|full_range| VideoColour { matrix, full_range }))
+        .map(|colour| {
+            box_of(128.0, 24.0)
+                .child(video_frames(Some(bars(colour))).content_fit(ContentFit::Fill))
+        });
+    golden(
+        "a_video_is_drawn_in_its_own_colours",
+        (148.0, 146.0),
+        1.0,
+        BACKDROP,
+        container()
+            .background(BACKDROP)
+            .padding(10.0)
+            .layout(Flex::column().spacing(10.0))
+            .children(rows),
+    );
+}
+
+/// A video is cut, turned, faded and fitted as an image is: covering a rounded
+/// card, contained in a turned one, and faded under a label as one picture.
+#[test]
+#[cfg(all(feature = "video", feature = "testing"))]
+fn a_video_is_cut_and_faded_as_an_image_is() {
+    use guido::testing::{VideoColour, VideoMatrix, video_frames};
+    let clip = || {
+        video_frames(Some(bars(VideoColour {
+            matrix: VideoMatrix::Bt709,
+            full_range: false,
+        })))
+    };
+    let card = || {
+        box_of(60.0, 60.0)
+            .background(Color::rgb(0.25, 0.25, 0.3))
+            .corners(16.0)
+            .overflow(Overflow::Hidden)
+    };
+    golden(
+        "a_video_is_cut_and_faded_as_an_image_is",
+        (240.0, 90.0),
+        2.0,
+        BACKDROP,
+        container()
+            .background(BACKDROP)
+            .padding(15.0)
+            .layout(Flex::row().spacing(15.0))
+            .child(card().child(clip().content_fit(ContentFit::Cover)))
+            .child(card().rotate(20.0).child(clip()))
+            .child(
+                card()
+                    .opacity(0.5)
+                    .layout(ZStack::new())
+                    .child(clip().content_fit(ContentFit::Cover))
+                    .child(swatch(30.0, 30.0, Color::WHITE)),
+            ),
+    );
+}

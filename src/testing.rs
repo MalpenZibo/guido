@@ -1213,6 +1213,14 @@ impl Headless {
             .map_or(0, |renderer| renderer.image_atlas_pages())
     }
 
+    /// What the videos drawn so far have cost the GPU.
+    #[cfg(feature = "video")]
+    pub fn video_counts(&self) -> VideoCounts {
+        self.renderer
+            .as_ref()
+            .map_or_else(Default::default, |renderer| renderer.video_counts())
+    }
+
     /// Drop every image texture the renderer holds, as eviction would, so a
     /// test can ask what happens when one that was uploaded is needed again.
     pub fn forget_image_textures(&mut self) {
@@ -1223,6 +1231,19 @@ impl Headless {
 }
 
 pub use crate::image_decode::DecodeHold;
+#[cfg(feature = "video")]
+pub use crate::renderer::VideoCounts;
+#[cfg(feature = "video")]
+pub use crate::video::frame::{VideoColour, VideoFrame, VideoMatrix, VideoOrientation};
+
+/// A [`video`](crate::widgets::video()) that shows the frames `frames` holds
+/// and opens no file, so what a frame becomes can be tested without a decoder.
+#[cfg(feature = "video")]
+pub fn video_frames<M>(
+    frames: impl crate::reactive::IntoSignal<Option<VideoFrame>, M>,
+) -> crate::widgets::Video {
+    crate::widgets::Video::of_frames(frames.into_signal())
+}
 
 /// Block until every image decode and SVG raster this thread's application
 /// started has finished, and say how many it has started in all — for a test

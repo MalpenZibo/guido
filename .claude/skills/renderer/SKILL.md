@@ -190,6 +190,10 @@ the other way round. `docs/RENDERER.md` ("Textured Quads") has the rest;
 `tests/draw_calls_are_counted.rs` and `atlas_neighbours_do_not_bleed` are what
 watch it.
 
+A video's frame is converted from NV12 into a texture its stream keeps
+(`src/renderer/video_pass.rs`) and then drawn as an image, so nothing that cuts
+or fades a quad knows of it. `docs/VIDEO.md` has the whole path.
+
 ## Backdrop
 
 A backdrop effect samples pixels already drawn, which a pass cannot do to its

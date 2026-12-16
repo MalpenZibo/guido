@@ -213,6 +213,11 @@ name = "image_example"
 path = "examples/image_example.rs"
 
 [[example]]
+name = "video_example"
+path = "examples/video_example.rs"
+required-features = ["video"]
+
+[[example]]
 name = "text_input_example"
 path = "examples/text_input_example.rs"
 

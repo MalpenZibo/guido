@@ -38,6 +38,31 @@ sudo apt install libwayland-dev libxkbcommon-dev
 sudo dnf install wayland-devel libxkbcommon-devel
 ```
 
+#### Video
+
+Only for the [`video`](../building-ui/video.md) feature, which is off by default.
+These are GStreamer's development files and plugins for the usual formats:
+
+**Arch Linux:**
+```bash
+sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-va
+```
+
+**Debian/Ubuntu:**
+```bash
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+```
+
+**Fedora:**
+```bash
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
+    gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-libav
+```
+
+An application that plays video needs the plugins wherever it runs, not only
+where it is built.
+
 ## Adding Guido to Your Project
 
 ### New Project

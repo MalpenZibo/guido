@@ -2024,8 +2024,8 @@ impl Container {
     /// `OwnedWidget` re-enters its own scope for `register_children`, so a
     /// keyed list whose rows declare `enabled` beneath a control that also does
     /// no longer leaves a slot per row behind. It did until #330 — the leak was
-    /// found here, because this was the only thing in the widget layer creating
-    /// a signal during registration.
+    /// found here, because this was then the only thing in the widget layer
+    /// creating a signal during registration.
     fn fold_enabled(&mut self, tree: &Tree, id: WidgetId) {
         let Some(ix) = self.interaction.as_deref_mut() else {
             return;

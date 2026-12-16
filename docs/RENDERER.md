@@ -1255,6 +1255,11 @@ call, small, large, small is three, and a second frame of cached textures makes
 no buffer and no bind group — and `atlas_neighbours_do_not_bleed` the edges.
 `benches/icon_grid` says what a scrolling screen of them costs.
 
+**A video is drawn as an image** once `src/renderer/video_pass.rs` has turned
+its frame into an RGBA texture, in a pass of the frame's encoder before the one
+that draws the quad. The textures belong to the stream and are written again for
+each new frame rather than made again: see [VIDEO.md](VIDEO.md).
+
 ### Arcs
 
 An arc is a shape, not a path: `DrawCommand::Arc` becomes one `ShapeInstance`
