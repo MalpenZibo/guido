@@ -117,6 +117,11 @@ cargo build --all-features --target-dir target/book
 env -u WAYLAND_DISPLAY mdbook test book -L "$(book/library-path.sh)"
 ```
 
+`--all-features` includes `video`, which builds against GStreamer and whose
+tests encode their own clips: `gstreamer`, `gst-plugins-base` and
+`gst-plugins-good` on Arch, and on Debian and Ubuntu what
+`.github/workflows/ci.yml` installs.
+
 The golden images need a software rasterizer, because a golden is only
 reproducible against the rasterizer it was blessed on:
 
@@ -141,7 +146,7 @@ every run for months.
 | layout geometry, what gets drawn and where | `tests/render_snapshots.rs` — the render tree, as text |
 | shaders, corners, borders, shadows, gradients, clipping, HiDPI, text | `tests/golden_images.rs` — the pixels, on lavapipe |
 | the corner geometry five places each carry a copy of, because WGSL has no include, and the walk down a clip chain every shader carries beside it | `tests/shader_sdf_is_one_definition.rs` — each block, character for character, across the four shaders, that every shader calls both, and the Rust one that hit-tests against the geometry |
-| the structs a shader reads that Rust declares again — the shape pipeline's instance, a clip chain's record, a path's record, the backdrop pass's uniform | the unit tests beside `ShapeInstance`, `ClipRecord`, `PathRecord` and the backdrop `Params` — the shader's offsets, computed from WGSL's layout rules, against `offset_of!` |
+| the structs a shader reads that Rust declares again — the shape pipeline's instance, a clip chain's record, a path's record, the backdrop pass's and the video pass's uniforms | the unit tests beside `ShapeInstance`, `ClipRecord`, `PathRecord` and the two `Params` — the shader's offsets, computed from WGSL's layout rules, against `offset_of!` |
 | the reactive system | unit tests beside the code in `src/reactive/` |
 | widget behaviour and public API | integration tests in `tests/` |
 | the paint cache and incremental flatten, which only exist across frames | `tests/paint_cache_across_frames.rs` — one retained root node, frame after frame |
@@ -160,6 +165,7 @@ every run for months.
 | a widget that wraps another — `Box<dyn Widget>`, `OwnedWidget`, the struct `#[component]` generates — and a new `Widget` method | `tests/widget_wrappers_forward_every_method.rs` — the trait's methods, read from the source, against what each wrapper forwards |
 | which widgets an event reaches — the pointer's window and record, the focus path, the key listeners | `tests/event_window.rs` and `tests/key_routing.rs` — what each route gives and keeps; `tests/event_routes.rs` — that no kind of event reaches a widget outside its route |
 | the application above the compositor — a surface configuring, a frame opening, input routing, a monitor arriving or leaving, a session locking, what a surface asks for in return | `tests/headless_app.rs` — the real loop, with a recorder where the compositor is |
+| a video — what its frames cost the GPU and the surface, and what plays them | `tests/video_frames.rs` and the two `a_video_*` goldens, on frames they write themselves; the unit tests in `src/video/player.rs`, on clips GStreamer encodes for them. Hardware decode, and sound against picture, by hand with `video_example` |
 | a performance claim about a frame | `benches/scroll_list`, `benches/static_clip`, `benches/icon_grid`, `benches/nested_clip`, `benches/sparkline_ring`, `benches/fade` and `benches/slide_list` — one scripted gesture over six workloads and a timer over the seventh, run by hand; each one's `*_benchmark_is_repeatable.rs` test is what says their counts repeat. A change that helps one and hurts another is why there is more than one. The `renderer` skill has the rest |
 | how many draw calls a frame issues, the buffers and bind groups the image and transformed-text quads make to issue them — the image atlas and its runs — and the paths it tessellates rather than draws again | `tests/draw_calls_are_counted.rs` — frames whose calls can be worked out by hand — and the `draw.*`, `quad.*` and `path.*` rows of the benchmark tables; `atlas_neighbours_do_not_bleed` in `tests/golden_images.rs` for what packing images side by side must not do to their edges |
 | a claim that a frame allocates less | the heap section of those same tables. `CountingAllocator` is a `GlobalAlloc` the *binary* installs — a library may not — and `render_stats` samples it at each end of a frame; `tests/frame_allocations_are_counted.rs` says the window really is a frame's, and the repeatability tests say the figures repeat. Two windows are printed, the scripted frames' own and the whole play's: a change to how a widget is *built* lands only in the second |
@@ -246,6 +252,7 @@ significant change:
 - [docs/STATE_LAYER.md](docs/STATE_LAYER.md) — hover and pressed overrides, ripples
 - [docs/TRANSFORMS.md](docs/TRANSFORMS.md) — translate, rotate, scale, origins
 - [docs/IMAGES.md](docs/IMAGES.md) — raster and SVG sources
+- [docs/VIDEO.md](docs/VIDEO.md) — the `video` feature: the player, its frames, the pass that draws them
 
 `book/` is the user documentation, published to the project site. Keeping it
 true is part of the change that made it false — see the `book` skill.

@@ -1054,7 +1054,7 @@ mod scratch_survives_the_frame {
         );
 
         // One upright text now, and nothing at all for the quad path.
-        assert_eq!(frame(&mut state, &texts[..1]), []);
+        assert_eq!(frame(&mut state, &texts[..1]), [0usize; 0]);
         assert_eq!(
             (state.transformed_indices.capacity(), state.kept.capacity()),
             first,

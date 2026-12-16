@@ -280,65 +280,6 @@ impl Image {
     pub fn intrinsic_size(&self) -> Option<(f32, f32)> {
         self.intrinsic_size
     }
-
-    /// The box this image occupies, from the constraints and the fit mode.
-    ///
-    /// The fit modes disagree only about what to do with room that is offered
-    /// but not demanded:
-    ///
-    /// - `Fill` and `Cover` take all of it. They differ in how the pixels land
-    ///   inside — stretched or cropped — which is the renderer's job, not this
-    ///   one's. `Cover` sizing itself to the aspect ratio was the old bug: an
-    ///   image asked to cover its box would letterbox instead, because it had
-    ///   shrunk the box to the shape it was trying to cover.
-    /// - `Contain` promises the whole image is visible, so with room to spare
-    ///   it takes only the largest aspect-preserving rect that fits, leaving
-    ///   the letterboxing to the parent's alignment rather than painting it.
-    /// - `None` is the intrinsic pixels, clamped into whatever room there is.
-    ///
-    /// An axis whose constraint is unbounded has no room to take, so every
-    /// mode falls back to the intrinsic size there.
-    fn calculate_size(&self, constraints: &Constraints) -> Size {
-        let (intrinsic_w, intrinsic_h) = self.intrinsic_size.unwrap_or((100.0, 100.0));
-        let aspect = intrinsic_w / intrinsic_h;
-
-        let offered_w = if constraints.max_width.is_finite() {
-            constraints.max_width
-        } else {
-            intrinsic_w
-        };
-        let offered_h = if constraints.max_height.is_finite() {
-            constraints.max_height
-        } else {
-            intrinsic_h
-        };
-
-        let size = match self.cached_content_fit {
-            ContentFit::None => Size::new(intrinsic_w, intrinsic_h),
-            ContentFit::Fill | ContentFit::Cover => Size::new(offered_w, offered_h),
-            ContentFit::Contain => {
-                // A tight axis is not room on offer, it is a decision already
-                // made; the other axis follows from the aspect ratio.
-                let tight_w = constraints.min_width == constraints.max_width;
-                let tight_h = constraints.min_height == constraints.max_height;
-                match (tight_w, tight_h) {
-                    (true, true) => Size::new(offered_w, offered_h),
-                    (true, false) => Size::new(offered_w, offered_w / aspect),
-                    (false, true) => Size::new(offered_h * aspect, offered_h),
-                    // Largest rect of this aspect that fits in what is offered.
-                    (false, false) => {
-                        if offered_w / offered_h > aspect {
-                            Size::new(offered_h * aspect, offered_h)
-                        } else {
-                            Size::new(offered_w, offered_w / aspect)
-                        }
-                    }
-                }
-            }
-        };
-
-        constraints.constrain(size)
-    }
 }
 
 impl Stateful for Image {
@@ -415,7 +356,11 @@ impl Widget for Image {
         // Update cached source
         self.cached_source = Some(current_source);
 
-        self.calculate_size(&constraints)
+        fitted_size(
+            fit,
+            self.intrinsic_size.unwrap_or((100.0, 100.0)),
+            &constraints,
+        )
     }
 
     /// Notice the pointer, for an image that is its own unit — see
@@ -454,6 +399,71 @@ impl Widget for Image {
             }
         }
     }
+}
+
+/// The box a picture of `intrinsic` size occupies, from the constraints and the
+/// fit mode — an image, or a video.
+///
+/// The fit modes disagree only about what to do with room that is offered
+/// but not demanded:
+///
+/// - `Fill` and `Cover` take all of it. They differ in how the pixels land
+///   inside — stretched or cropped — which is the renderer's job, not this
+///   one's. `Cover` sizing itself to the aspect ratio was the old bug: an
+///   image asked to cover its box would letterbox instead, because it had
+///   shrunk the box to the shape it was trying to cover.
+/// - `Contain` promises the whole image is visible, so with room to spare
+///   it takes only the largest aspect-preserving rect that fits, leaving
+///   the letterboxing to the parent's alignment rather than painting it.
+/// - `None` is the intrinsic pixels, clamped into whatever room there is.
+///
+/// An axis whose constraint is unbounded has no room to take, so every
+/// mode falls back to the intrinsic size there.
+pub(super) fn fitted_size(
+    fit: ContentFit,
+    (intrinsic_w, intrinsic_h): (f32, f32),
+    constraints: &Constraints,
+) -> Size {
+    let aspect = intrinsic_w / intrinsic_h;
+
+    let offered_w = if constraints.max_width.is_finite() {
+        constraints.max_width
+    } else {
+        intrinsic_w
+    };
+    let offered_h = if constraints.max_height.is_finite() {
+        constraints.max_height
+    } else {
+        intrinsic_h
+    };
+
+    let size = match fit {
+        ContentFit::None => Size::new(intrinsic_w, intrinsic_h),
+        ContentFit::Fill | ContentFit::Cover => Size::new(offered_w, offered_h),
+        // Nothing to keep the shape of: a video before its first frame.
+        ContentFit::Contain if intrinsic_w <= 0.0 || intrinsic_h <= 0.0 => Size::default(),
+        ContentFit::Contain => {
+            // A tight axis is not room on offer, it is a decision already
+            // made; the other axis follows from the aspect ratio.
+            let tight_w = constraints.min_width == constraints.max_width;
+            let tight_h = constraints.min_height == constraints.max_height;
+            match (tight_w, tight_h) {
+                (true, true) => Size::new(offered_w, offered_h),
+                (true, false) => Size::new(offered_w, offered_w / aspect),
+                (false, true) => Size::new(offered_h * aspect, offered_h),
+                // Largest rect of this aspect that fits in what is offered.
+                (false, false) => {
+                    if offered_w / offered_h > aspect {
+                        Size::new(offered_h * aspect, offered_h)
+                    } else {
+                        Size::new(offered_w, offered_w / aspect)
+                    }
+                }
+            }
+        }
+    };
+
+    constraints.constrain(size)
 }
 
 /// Create an image widget from a source.

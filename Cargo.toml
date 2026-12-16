@@ -53,6 +53,10 @@ gif = ["image/gif"]
 # reduced motion — read from the XDG Settings portal over D-Bus. Without it,
 # `appearance()` stays at no preference.
 appearance = ["dep:zbus", "dep:futures-util"]
+# The `video()` widget, played by GStreamer: its development files are needed to
+# build this, and its plugins to play anything. Off by default, so an
+# application that plays no video links none of it.
+video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 
 [dependencies]
 guido-macros = { workspace = true }
@@ -86,6 +90,10 @@ lyon_tessellation = "1.0.23"
 # service runtime guido already has, rather than an executor of its own.
 zbus = { version = "6.5", default-features = false, features = ["tokio", "proxy"], optional = true }
 futures-util = { version = "0.3", default-features = false, optional = true }
+# 0.25 needs a newer Rust than `rust-version` promises.
+gstreamer = { version = "0.24", optional = true }
+gstreamer-app = { version = "0.24", optional = true }
+gstreamer-video = { version = "0.24", optional = true }
 
 [dev-dependencies]
 env_logger = "0.11"
@@ -203,6 +211,11 @@ path = "examples/showcase.rs"
 [[example]]
 name = "image_example"
 path = "examples/image_example.rs"
+
+[[example]]
+name = "video_example"
+path = "examples/video_example.rs"
+required-features = ["video"]
 
 [[example]]
 name = "text_input_example"
