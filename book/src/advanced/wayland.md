@@ -465,6 +465,9 @@ impl SurfaceHandle {
 
     /// Change margins — CSS shorthands, as `padding` takes
     pub fn set_margin(&self, margin: impl Into<Margin>);
+
+    /// Change how large the surface is drawn, over the monitor's scale
+    pub fn set_zoom(&self, zoom: f32);
 }
 ```
 
@@ -574,6 +577,39 @@ surface falls back to the whole-number scale the compositor asks for.
 `wl_output` scale, which is what a compositor reports for a monitor and
 is rounded up on a fractionally-scaled one — a 1.5 output reports 2. It
 is there to describe the monitor, not to size anything.
+
+### Zoom
+
+A surface can be drawn larger or smaller than it says it is, on top of the
+monitor's scale:
+
+```rust
+# extern crate guido;
+# use guido::prelude::*;
+# fn main() {
+SurfaceConfig::new()
+    .anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT)
+    .height(32)
+    .exclusive_zone(32)
+    .zoom(1.5)  // 48px high on the screen, and reserving 48
+# ;
+# }
+```
+
+Every length is the surface's own, in the widgets and in the config alike:
+the size, the margins, the exclusive zone, the input region. An axis the
+compositor sizes is laid out in what fits, so an interface drawn for 1920×1080
+fills a 1280×720 monitor with `.zoom(1280.0 / 1920.0)`. `outputs()` stays in
+the monitor's own logical pixels, which is what makes that division possible.
+
+A popup takes the zoom its parent has when it opens. `SurfaceHandle::set_zoom`
+changes a surface's at runtime, and leaves the popups already open as they
+are. A lock cover has no config of its own, so its tree sets the zoom through
+its handle.
+
+It is not `Container::scale`. A zoom is part of the scale the surface is drawn
+at: its texts are shaped for it and the frame costs what it did. A changed
+zoom lays the whole surface out again, so animate with `.scale()` instead.
 
 ### Pinning a Surface to an Output
 
@@ -1143,6 +1179,7 @@ impl SurfaceConfig {
     pub fn input_region(self, rects: impl Into<Vec<Rect>>) -> Self;
     pub fn click_through(self) -> Self;
     pub fn buffer(self, buffer: BufferExtent) -> Self;
+    pub fn zoom(self, zoom: f32) -> Self;
 }
 
 pub enum BufferExtent {
@@ -1215,6 +1252,7 @@ impl SurfaceHandle {
     pub fn set_exclusive_zone(&self, zone: impl Into<ExclusiveZone>);
     pub fn set_exclusive_edge(&self, edge: Option<Edge>);
     pub fn set_margin(&self, margin: impl Into<Margin>);
+    pub fn set_zoom(&self, zoom: f32);
     pub fn set_input_region(&self, rects: Option<Vec<Rect>>);
 }
 ```

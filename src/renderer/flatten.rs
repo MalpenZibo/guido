@@ -3728,8 +3728,16 @@ mod layer_tests {
         let regions = |flat: &Flat| {
             let commands = surface_of(flat);
             (
-                crate::region::input_ops_from_commands(&commands, flat.scratch.clip_chains()),
-                crate::blur::regions_from_commands(&commands, flat.scratch.clip_chains()),
+                crate::region::input_ops_from_commands(
+                    &commands,
+                    flat.scratch.clip_chains(),
+                    &crate::transform::Transform::IDENTITY,
+                ),
+                crate::blur::regions_from_commands(
+                    &commands,
+                    flat.scratch.clip_chains(),
+                    &crate::transform::Transform::IDENTITY,
+                ),
             )
         };
         let (auto_input, auto_blur) = regions(&auto);

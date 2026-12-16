@@ -15,6 +15,7 @@ use crate::backdrop::BackdropSources;
 use crate::region::{RegionRect, clips_of, placed_shape_to_rects, shape_of};
 use crate::renderer::{BlurShape, ClipChains, CornerRadii, DrawCommand, FlattenedCommand};
 use crate::shape::PlacedShape;
+use crate::transform::Transform;
 
 /// The region to hand `ext-background-effect-v1`, read off the frame that was
 /// just drawn.
@@ -29,9 +30,13 @@ use crate::shape::PlacedShape;
 /// no command in it; one served from the paint cache carries its command along
 /// unchanged; a culled one is absent. Ordering stops mattering too, since the
 /// list only exists after the paint that built it.
+///
+/// `to_surface` carries what was drawn to the compositor's pixels, as
+/// `ManagedSurface::drawn_to_surface` has it.
 pub(crate) fn regions_from_commands(
     commands: &[FlattenedCommand],
     chains: &ClipChains,
+    to_surface: &Transform,
 ) -> Vec<RegionRect> {
     let mut out = Vec::new();
     for cmd in commands {
@@ -58,7 +63,14 @@ pub(crate) fn regions_from_commands(
                 corner_radii,
                 curvature,
             } => {
-                out.extend(shape_of(cmd, chains, *rect, *corner_radii, *curvature));
+                out.extend(shape_of(
+                    cmd,
+                    chains,
+                    *rect,
+                    *corner_radii,
+                    *curvature,
+                    to_surface,
+                ));
                 continue;
             }
             BlurShape::Merged(outline) => outline,
@@ -66,9 +78,10 @@ pub(crate) fn regions_from_commands(
         // A merged outline is no rounded rect, and a region cannot follow its
         // curve: each member's own shape, and a box over each neck that joins
         // two of them.
-        let clips = clips_of(cmd, chains);
+        let clips = clips_of(cmd, chains, to_surface);
+        let placed = to_surface.then(&cmd.world_transform);
         for member in &outline.members {
-            let placement = cmd.world_transform.then(&member.placement);
+            let placement = placed.then(&member.placement);
             out.extend(placed_shape_to_rects(
                 PlacedShape::placed(member.rect, member.radius, member.curvature, placement),
                 &clips,
@@ -76,7 +89,7 @@ pub(crate) fn regions_from_commands(
         }
         for neck in outline.necks() {
             out.extend(placed_shape_to_rects(
-                PlacedShape::placed(neck, CornerRadii::uniform(0.0), 1.0, cmd.world_transform),
+                PlacedShape::placed(neck, CornerRadii::uniform(0.0), 1.0, placed),
                 &clips,
             ));
         }
@@ -108,7 +121,7 @@ mod tests {
             clip: None,
         };
         assert_eq!(
-            regions_from_commands(&[command], &Default::default()),
+            regions_from_commands(&[command], &Default::default(), &Transform::IDENTITY),
             vec![RegionRect {
                 x: 0,
                 y: 0,

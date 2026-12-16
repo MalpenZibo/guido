@@ -82,6 +82,8 @@ struct RecordedSurface {
     callbacks_held: bool,
     exclusive_zones: Vec<i32>,
     exclusive_edges: Vec<Option<crate::surface::Edge>>,
+    /// Every margin asked for, oldest first.
+    margins: Vec<crate::surface::Margin>,
     /// Every input region asked for, oldest first. Kept whole rather than
     /// resolved, because "no region at all" and "a region holding nothing" are
     /// opposite instructions that a list of rectangles cannot tell apart.
@@ -300,6 +302,10 @@ impl Surface for &mut RecordedSurface {
         self.exclusive_edges.push(reservation.edge);
     }
 
+    fn set_margin(&mut self, margin: crate::surface::Margin) {
+        self.margins.push(margin);
+    }
+
     fn popup_content_pins(&self) -> Option<(Option<u32>, Option<u32>)> {
         self.content_pins
     }
@@ -394,6 +400,7 @@ impl Platform for Recorder {
                 sizes_asked: vec![declared.asked],
                 exclusive_zones: vec![declared.reservation.zone],
                 exclusive_edges: vec![declared.reservation.edge],
+                margins: vec![declared.margin],
                 input_regions: Vec::from_iter(declared.input_region.map(Some)),
                 ..Default::default()
             },
@@ -813,7 +820,7 @@ impl Headless {
     }
 
     /// Queue a press and a release at a point on one surface, in logical
-    /// coordinates.
+    /// coordinates: the compositor's, which a surface's zoom is not in.
     ///
     /// They are delivered by the next [`step`](Self::step), because that is when
     /// the frame that carries them opens — the same order the compositor's own
@@ -894,14 +901,16 @@ impl Headless {
         self.gpu.held().map_or("", |gpu| &gpu.adapter_info.name)
     }
 
-    /// The size a surface's root widget was measured at, in logical pixels.
+    /// The size a surface's root widget was measured at, in the surface's own
+    /// pixels: the compositor's over its zoom.
     pub fn root_size(&self, id: SurfaceId) -> (f32, f32) {
         let bounds = self.tree.get_bounds(self.root(id)).unwrap_or_default();
         (bounds.width, bounds.height)
     }
 
     /// The size of the buffer a surface's last frame was drawn into, in
-    /// physical pixels — the logical size times the scale it was drawn at.
+    /// physical pixels — the size the compositor gave it times the scale of its
+    /// output.
     pub fn physical_size(&self, id: SurfaceId) -> (u32, u32) {
         let target = self.target(id);
         (target.width(), target.height())
@@ -912,6 +921,11 @@ impl Headless {
     /// and only a list can tell them apart.
     pub fn exclusive_zones_asked(&self, id: SurfaceId) -> &[i32] {
         &self.host.get(id).exclusive_zones
+    }
+
+    /// Every margin asked for, oldest first.
+    pub fn margins_asked(&self, id: SurfaceId) -> &[crate::surface::Margin] {
+        &self.host.get(id).margins
     }
 
     /// The edge each of those reservations was asked to apply to, in step with
@@ -981,8 +995,8 @@ impl Headless {
         &self.host.get(id).blur_regions
     }
 
-    /// The rectangle a popup was anchored to when it was made, in its parent
-    /// surface's coordinates.
+    /// The rectangle a popup was anchored to when it was made, on its parent
+    /// surface, in the compositor's pixels.
     pub fn popup_anchor_rect(&self, id: SurfaceId) -> Option<Rect> {
         self.host.get(id).anchor_rect
     }
@@ -2441,7 +2455,7 @@ mod what_a_frame_asks_of_its_refs {
         let mut config = crate::surface::PopupConfig::new().anchor_widget(button);
 
         let before = crate::reactive::diagnostics::report_count();
-        config.resolve_anchor(&app.tree, parent);
+        config.resolve_anchor(&app.tree, parent, 1.0);
         assert_eq!(crate::reactive::diagnostics::report_count(), before);
         assert_eq!(config.anchor_rect.x, 10.0, "where it is drawn");
     }

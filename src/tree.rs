@@ -2263,6 +2263,21 @@ impl Tree {
         self.pointer.at.retain(|(on, _)| *on != root);
     }
 
+    /// Put where the pointer is on the surface rooted at `root` in the pixels
+    /// of a new zoom, `factor` times as many to the screen as before: the
+    /// pointer did not move and what is under it did, so the hover is owed a
+    /// re-check.
+    pub(crate) fn rezoom_the_pointer(&mut self, root: WidgetId, factor: f32) {
+        for (on, at) in &mut self.pointer.at {
+            if *on == root {
+                *at = crate::widgets::Point::new(at.x * factor, at.y * factor);
+                if !self.pointer.stale.contains(&root) {
+                    self.pointer.stale.push(root);
+                }
+            }
+        }
+    }
+
     /// Work out the hover and the cursor again where the pointer already is on
     /// the surface rooted at `root`, if something has moved under it since
     /// they were last worked out there: a scroller's content, or a layout

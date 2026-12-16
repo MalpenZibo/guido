@@ -116,8 +116,16 @@ impl H {
         {
             // The gate: nothing is dirty, so nothing repaints and the region
             // comes from the frame still on screen.
-            let blur = crate::blur::regions_from_commands(commands, scratch.clip_chains());
-            let input = crate::region::input_ops_from_commands(commands, scratch.clip_chains());
+            let blur = crate::blur::regions_from_commands(
+                commands,
+                scratch.clip_chains(),
+                &crate::transform::Transform::IDENTITY,
+            );
+            let input = crate::region::input_ops_from_commands(
+                commands,
+                scratch.clip_chains(),
+                &crate::transform::Transform::IDENTITY,
+            );
             return Frame {
                 node: std::rc::Rc::clone(node),
                 blur,
@@ -139,8 +147,16 @@ impl H {
             &mut layers,
             &mut scratch,
         );
-        let blur = crate::blur::regions_from_commands(&commands, scratch.clip_chains());
-        let input = crate::region::input_ops_from_commands(&commands, scratch.clip_chains());
+        let blur = crate::blur::regions_from_commands(
+            &commands,
+            scratch.clip_chains(),
+            &crate::transform::Transform::IDENTITY,
+        );
+        let input = crate::region::input_ops_from_commands(
+            &commands,
+            scratch.clip_chains(),
+            &crate::transform::Transform::IDENTITY,
+        );
 
         // Per child of the root and then `clear_needs_paint(root)`, which is
         // what the loop does: the surface root always repaints, so it is never

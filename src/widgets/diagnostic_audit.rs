@@ -119,6 +119,7 @@ fn diagnostics_from_measuring_a_surface(widget: impl Widget + 'static) -> u64 {
         None,
         None,
         crate::surface::SurfaceId::next(),
+        1.0,
     );
 
     report_count() - before

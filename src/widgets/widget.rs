@@ -299,6 +299,16 @@ impl Rect {
         }
     }
 
+    /// This rect with every length multiplied by `factor`, about the origin.
+    pub(crate) fn scaled(&self, factor: f32) -> Self {
+        Self {
+            x: self.x * factor,
+            y: self.y * factor,
+            width: self.width * factor,
+            height: self.height * factor,
+        }
+    }
+
     pub fn inset(&self, amount: f32) -> Self {
         Self {
             x: self.x + amount,
@@ -1102,6 +1112,27 @@ impl Event {
             | Event::FocusIn
             | Event::FocusOut
             | Event::Pasted(_) => self.clone(),
+        }
+    }
+
+    /// Put this event, from the compositor, in the pixels of a surface laid out
+    /// at `zoom`: where it is, and how far a finger scrolled, which carries the
+    /// content as far across the screen as it would at any other. A wheel's
+    /// notch is a step rather than a distance, and stays
+    /// [`SCROLL_PIXELS_PER_LINE`](crate::widgets::scroll::SCROLL_PIXELS_PER_LINE).
+    pub(crate) fn put_in_zoom(&mut self, zoom: f32) {
+        if let Event::Scroll {
+            delta_x,
+            delta_y,
+            source: ScrollSource::Finger | ScrollSource::Continuous,
+            ..
+        } = self
+        {
+            *delta_x /= zoom;
+            *delta_y /= zoom;
+        }
+        if let Some(at) = self.coords() {
+            *self = self.with_coords(Some(Point::new(at.x / zoom, at.y / zoom)));
         }
     }
 }

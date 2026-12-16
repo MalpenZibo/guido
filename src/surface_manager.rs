@@ -5,13 +5,14 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::layout::Constraints;
+use crate::layout::{Constraints, Size};
 use crate::reactive::owner::{OwnerId, dispose_owner_now, with_owner};
 use crate::reactive::provide_context;
 use crate::renderer::{
     CommandLayer, FlattenScratch, FlattenedCommand, GpuContext, RenderNode, RenderTarget,
 };
-use crate::surface::{SurfaceConfig, SurfaceId, surface_handle};
+use crate::surface::{SurfaceConfig, SurfaceId, layout_size, surface_handle};
+use crate::transform::Transform;
 use crate::tree::{Tree, WidgetId};
 use crate::widgets::{Rect, Widget};
 use crate::{Platform, Surface};
@@ -32,7 +33,11 @@ pub(crate) const ONE_PIXEL: Rect = Rect {
 pub struct ManagedSurface {
     /// The unique identifier for this surface
     pub id: SurfaceId,
-    /// Configuration for the surface
+    /// What the application asked for, in the surface's own pixels. Changed
+    /// through [`declare`](Self::declare), which keeps `config` with it.
+    declared: SurfaceConfig,
+    /// The same in the compositor's pixels, which is what every request and
+    /// every measure is made in. The two are one at a zoom of 1.
     pub config: SurfaceConfig,
     /// The root widget ID (widget is stored in the tree)
     pub widget_id: WidgetId,
@@ -40,8 +45,13 @@ pub struct ManagedSurface {
     owner_id: OwnerId,
     /// Where this surface's frames land (None until GPU init).
     pub wgpu_surface: Option<RenderTarget>,
-    /// Previous scale factor for detecting changes
-    pub previous_scale_factor: f32,
+    /// The scale the surface is drawn at: its output's times its zoom. The last
+    /// frame's until `resolve_geometry` has taken this one's, which is how a
+    /// change is seen.
+    pub scale: f32,
+    /// The zoom the tree was last laid out at, which is the one the events that
+    /// arrive before the next layout are read at.
+    pub previous_zoom: f32,
     /// Root render node (reused across frames to avoid allocation)
     pub root_node: RenderNode,
     /// Flattened commands buffer (reused across frames to avoid allocation)
@@ -51,12 +61,6 @@ pub struct ManagedSurface {
     /// Where flatten builds those two before it fills them (reused across
     /// frames to avoid allocation)
     pub flatten_scratch: FlattenScratch,
-    /// Where input reaches this surface before any container has spoken:
-    /// what the config declared, and what a handle has said since.
-    ///
-    /// One home for it, so a runtime `set_input_region` and a declaration in
-    /// the tree compose instead of erasing each other.
-    pub input_base: Option<Vec<Rect>>,
     /// The region this surface last asked the compositor for, or `None` while
     /// no container has ever declared one.
     ///
@@ -85,7 +89,7 @@ pub struct ManagedSurface {
     pub content_size: Option<(u32, u32)>,
     /// Where the buffer goes, for a surface whose buffer covers only what it
     /// draws ([`BufferExtent::Content`] on a compositor that can place one):
-    /// the box the last layout decided, in logical surface coordinates and
+    /// the box the last layout decided, in the compositor's coordinates and
     /// whole pixels. `None` for a buffer that is the whole surface.
     ///
     /// [`BufferExtent::Content`]: crate::surface::BufferExtent::Content
@@ -95,7 +99,8 @@ pub struct ManagedSurface {
     pub placed_buffer: Option<(i32, i32)>,
     /// What that box has to hold besides what the frame draws: while anything
     /// is in flight, where the content is going and the box it already has.
-    /// Left by the layout for the paint, which knows the rest.
+    /// Left by the layout for the paint, which knows the rest, and in the same
+    /// coordinates.
     pub content_floor: Option<Rect>,
 }
 
@@ -127,7 +132,6 @@ impl ManagedSurface {
         owner_id: OwnerId,
         tree: &mut Tree,
     ) -> Self {
-        let config_input_region = config.input_region.clone();
         let reservation = Some(crate::surface::initial_declaration(&config).reservation);
 
         // Register root widget - tree assigns the ID
@@ -140,16 +144,17 @@ impl ManagedSurface {
 
         Self {
             id,
-            config,
+            config: config.in_compositor_pixels(),
+            declared: config,
             widget_id,
             owner_id,
             wgpu_surface: None,
-            previous_scale_factor: 1.0,
+            scale: 1.0,
+            previous_zoom: 1.0,
             root_node: RenderNode::new(widget_id.as_u64()),
             flattened_commands: Vec::new(),
             command_layers: Vec::new(),
             flatten_scratch: FlattenScratch::default(),
-            input_base: config_input_region,
             input_region: None,
             viewport_destination: None,
             reservation,
@@ -158,6 +163,42 @@ impl ManagedSurface {
             placed_buffer: None,
             content_floor: None,
         }
+    }
+
+    /// Change what the application asked for, and what the compositor is asked
+    /// for with it.
+    pub fn declare(&mut self, change: impl FnOnce(&mut SurfaceConfig)) {
+        change(&mut self.declared);
+        self.config = self.declared.in_compositor_pixels();
+    }
+
+    /// How many of the compositor's pixels one of the surface's is.
+    pub fn zoom(&self) -> f32 {
+        self.declared.zoom
+    }
+
+    /// What the root is laid out in when the compositor has the surface at
+    /// `size`.
+    pub fn layout_size(&self, size: (u32, u32)) -> Size {
+        layout_size(size, self.zoom())
+    }
+
+    /// The map from what was drawn, which is in the surface's pixels from the
+    /// corner of its buffer, to the compositor's, from the surface's own: the
+    /// two regions are the surface's whatever its buffer covers, so they reach
+    /// past what it draws — a backdrop that takes a click anywhere, over pixels
+    /// nothing was drawn into.
+    pub fn drawn_to_surface(&self) -> Transform {
+        let (x, y) = self.buffer_origin();
+        Transform::translate(x as f32, y as f32).then(&Transform::scale(self.zoom()))
+    }
+
+    /// Where the surface's buffer starts in it, in the compositor's pixels: the
+    /// corner a buffer covering only the content is placed at, and nothing for
+    /// one that is the whole surface.
+    pub fn buffer_origin(&self) -> (i32, i32) {
+        self.content_buffer
+            .map_or((0, 0), |buffer| (buffer.x as i32, buffer.y as i32))
     }
 
     /// Initialize GPU surface. Returns true if successful.
@@ -206,10 +247,11 @@ impl ManagedSurface {
             return false;
         };
         self.wgpu_surface = Some(target);
-        self.previous_scale_factor = scale_factor;
+        self.scale = scale_factor * self.zoom();
+        self.previous_zoom = self.zoom();
 
         // Perform initial layout
-        self.layout_widget(tree, width as f32, height as f32, at);
+        self.layout_widget(tree, self.layout_size((width, height)), at);
 
         true
     }
@@ -226,7 +268,7 @@ impl ManagedSurface {
         self.wgpu_surface.is_some()
     }
 
-    /// Perform widget layout with the given dimensions, at the moment `at`.
+    /// Perform widget layout in the given size, at the moment `at`.
     ///
     /// This is a surface's *first* layout, and a pass like any other: an enter
     /// animation is seeded here and advanced by the frame that follows, so the
@@ -234,11 +276,9 @@ impl ManagedSurface {
     /// clock while the frame took the loop's `frame_at`, which on a bar is
     /// microseconds of nothing and to a driver that names its own instant is
     /// an enter already over before its first frame.
-    pub fn layout_widget(&self, tree: &mut Tree, width: f32, height: f32, at: std::time::Instant) {
-        let constraints = Constraints::new(0.0, 0.0, width, height);
-
+    pub fn layout_widget(&self, tree: &mut Tree, size: Size, at: std::time::Instant) {
         tree.set_frame_instant(Some(at));
-        tree.layout_widget(self.widget_id, constraints);
+        tree.layout_widget(self.widget_id, Constraints::loose(size));
         // Set root widget origin after layout
         tree.set_origin(self.widget_id, 0.0, 0.0);
         // The pass is over, and so is its instant — the rule `render_surface`

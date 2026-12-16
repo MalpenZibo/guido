@@ -628,7 +628,7 @@ impl WaylandState {
         layer_surface.set_keyboard_interactivity(config.keyboard_interactivity);
         layer_surface.set_reservation(declared.reservation);
 
-        let margin = config.margin;
+        let margin = declared.margin;
         if !margin.is_zero() {
             layer_surface.set_margin(margin.top, margin.right, margin.bottom, margin.left);
         }

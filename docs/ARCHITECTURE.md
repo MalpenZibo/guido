@@ -279,7 +279,17 @@ handle.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
 handle.set_anchor(Anchor::TOP | Anchor::RIGHT);
 handle.set_size(400, 300);
 handle.set_margin([8, 12]);
+handle.set_zoom(1.5);
 ```
+
+**Zoom.** A surface's `SurfaceConfig::zoom` makes its pixels and the
+compositor's two units. The tree, its events and what the application declares
+are in the surface's; every size, region and position the loop holds or sends
+is in the compositor's. `ManagedSurface::declare` keeps the config in both,
+`surface::layout_size` and `surface::pixels_holding` convert a size each way,
+`ManagedSurface::drawn_to_surface` carries what was drawn to the regions the
+compositor is sent, and `ManagedSurface::scale` is the scale a frame is drawn
+at: the output's times the zoom.
 
 The id is not needed from inside the surface: `ManagedSurface::build` opens
 every surface's scope — popups and lock covers included — and declares its `SurfaceHandle` there, so its
