@@ -36,6 +36,10 @@ gap is half the distance a neck joins them and thickens as they close in. `0.0` 
 overlapping children merge with no seam, and nothing grows between children that
 do not overlap. The distance takes a signal like any other property.
 
+Under a `scale` the whole shape is scaled: the distance and the container's
+border and shadow go with the container, and a child's own border with the
+child.
+
 The merge only ever fills the space between children; it never pushes an
 outline out past them. A child inside another, whatever its corners, leaves the
 outer one's outline as it is, and children side by side with their tops on one

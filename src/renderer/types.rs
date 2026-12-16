@@ -133,15 +133,27 @@ impl Shadow {
     /// either caller: add a constant term to a side and both stop holding,
     /// here, where it is tested.
     ///
-    /// Two callers, one rule: the HiDPI pass multiplies a shadow by the surface
-    /// scale before it reaches the instance buffer, and a container shrinks one
-    /// to fit the damage rect its layout reserved.
+    /// One rule for whoever scales one: the HiDPI pass, by the surface's scale
+    /// before it reaches the instance buffer; a merged shape, by its
+    /// transform's; and a container shrinking one to fit the damage rect its
+    /// layout reserved.
     pub fn scaled(self, k: f32) -> Self {
         Self {
             offset: (self.offset.0 * k, self.offset.1 * k),
             blur: self.blur * k,
             spread: self.spread * k,
             ..self
+        }
+    }
+
+    /// This shadow where `transform` puts the shape that casts it, for a shape
+    /// drawn in the space the transform leads to: cast the way the shape is
+    /// turned, and blurred and spread by the one scale a transform has.
+    pub(crate) fn carried_by(self, transform: &Transform) -> Self {
+        let (x, y) = self.offset;
+        Self {
+            offset: transform.transform_vector(x, y),
+            ..self.scaled(transform.extract_scale())
         }
     }
 

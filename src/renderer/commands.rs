@@ -24,6 +24,14 @@ impl Border {
     pub fn new(width: f32, color: Color) -> Self {
         Self { width, color }
     }
+
+    /// This border `k` times as wide.
+    pub(crate) fn scaled(self, k: f32) -> Self {
+        Self {
+            width: self.width * k,
+            ..self
+        }
+    }
 }
 
 /// Per-corner radii for rounded rectangles (logical pixels).
