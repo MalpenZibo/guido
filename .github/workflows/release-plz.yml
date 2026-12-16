@@ -40,7 +40,11 @@ jobs:
       # cargo-semver-checks builds the rustdoc of both versions, and guido
       # links against these.
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
+        # GStreamer because cargo-semver-checks builds guido with every feature.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
       - name: Run release-plz
         id: release-plz

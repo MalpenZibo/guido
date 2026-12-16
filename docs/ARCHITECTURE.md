@@ -1157,6 +1157,9 @@ duplicate was found.
 | `src/renderer/clip.rs` | The frame's clip tree, which draw commands name rather than copy |
 | `src/renderer/shader.wgsl` | GPU shaders for instanced SDF rendering |
 | `src/renderer/path_pipeline.rs` | Paths: their cached tessellations and the pipeline that draws them |
+| `src/renderer/video_pass.rs` | A video's textures, and the pass that turns an NV12 frame into one an image quad draws |
+| `src/video/player.rs` | The GStreamer pipeline behind a video, and the thread that minds it |
+| `src/widgets/video.rs` | The video widget, behind the `video` feature |
 | `src/widgets/arc.rs` | The arc widget: a ring drawn as one SDF shape |
 | `src/reactive/signal.rs` | Signal implementation |
 | `src/reactive/prop.rs` | `Prop<T>`: what a property field holds, so a constant costs the constant |

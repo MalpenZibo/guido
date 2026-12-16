@@ -15,6 +15,8 @@ pub mod state_layer;
 pub mod text;
 pub mod text_input;
 pub mod text_style;
+#[cfg(feature = "video")]
+pub mod video;
 pub mod widget;
 
 pub use crate::renderer::CornerRadii;
@@ -37,6 +39,8 @@ pub use state_layer::{
 pub use text::{Text, TextAlign, TextEdge, TextOverflow, text};
 pub use text_input::{PasswordInput, Selection, TextInput, password_input, text_input};
 pub use text_style::{TextShadow, TextStroke, TextStyle};
+#[cfg(feature = "video")]
+pub use video::{Video, VideoHandle, video};
 pub use widget::{
     AnyWidget, Color, Event, EventResponse, IntoRenderProp, Key, LayoutHints, Modifiers,
     MouseButton, Outsets, Padding, Placement, Point, PointerKind, Rect, ScrollSource, Widget,

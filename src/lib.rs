@@ -80,6 +80,8 @@ mod surface_manager;
 pub mod testing;
 pub mod transform;
 pub mod tree;
+#[cfg(feature = "video")]
+pub mod video;
 pub mod widget_ref;
 pub mod widgets;
 
@@ -359,6 +361,8 @@ pub mod prelude {
         spawn_surface, surface_handle,
     };
     pub use crate::transform::{Scale, Translate};
+    #[cfg(feature = "video")]
+    pub use crate::video::VideoState;
     pub use crate::widget_ref::{WidgetRef, create_untracked_widget_ref, create_widget_ref};
     pub use crate::widgets::{
         AnyWidget, Border, Color, Container, ContentFit, Control, CornerRadii, Corners, Event,
@@ -369,6 +373,8 @@ pub mod prelude {
         Text, TextAlign, TextEdge, TextInput, TextOverflow, TextShadow, TextStroke, TextStyle,
         Widget, arc, container, image, keyed, password_input, text, text_input,
     };
+    #[cfg(feature = "video")]
+    pub use crate::widgets::{Video, VideoHandle, video};
     pub use crate::{
         App, ExitReason, FontFamilyInfo, GpuMemory, Secret, SignalFields, component,
         default_font_family, font_families, load_font, quit_app, restart_app,

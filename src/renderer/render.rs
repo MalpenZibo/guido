@@ -101,6 +101,9 @@ pub struct Renderer {
     backdrop: BackdropRenderer,
     /// The textures layers are drawn into, kept across frames.
     layer_textures: LayerTextures,
+    /// What each video's frame is drawn from.
+    #[cfg(feature = "video")]
+    videos: super::video_pass::VideoTextures,
 
     // Screen dimensions
     screen_width: f32,
@@ -270,6 +273,8 @@ impl Renderer {
             prepared_layers: Vec::new(),
             backdrop,
             layer_textures: LayerTextures::new(format),
+            #[cfg(feature = "video")]
+            videos: Default::default(),
             screen_width: 800.0,
             screen_height: 600.0,
             scale_factor: 1.0,
@@ -496,6 +501,11 @@ impl Renderer {
     #[cfg(feature = "testing")]
     pub(crate) fn image_atlas_pages(&self) -> usize {
         self.image_quad_renderer.atlas_pages()
+    }
+
+    #[cfg(all(feature = "testing", feature = "video"))]
+    pub(crate) fn video_counts(&self) -> super::VideoCounts {
+        self.videos.counts()
     }
 
     /// Drop every image texture, as eviction does.
@@ -962,6 +972,8 @@ impl Renderer {
             &self.layer_uniforms,
         );
         self.image_quad_renderer.trim(crate::image_cache_budget());
+        #[cfg(feature = "video")]
+        self.videos.trim();
         self.text_state.end_frame();
     }
 
@@ -1013,13 +1025,27 @@ impl Renderer {
         let images_start = self.image_quads.len();
         if !layer.images.is_empty() {
             self.image_quad_renderer.set_screen_size(screen.0, screen.1);
+            #[cfg(feature = "video")]
+            self.videos.convert(
+                &self.device,
+                &self.queue,
+                encoder,
+                &commands[layer.images.clone()],
+                |view| self.image_quad_renderer.bind_texture(&self.device, view),
+            );
             let layer_textures = &self.layer_textures;
+            #[cfg(feature = "video")]
+            let videos = &self.videos;
             self.image_quad_renderer.prepare(
                 &self.device,
                 &self.queue,
                 &commands[layer.images.clone()],
                 scale,
-                &|cmd| layer_textures.composite(cmd, scale),
+                &|cmd| match &*cmd.command {
+                    #[cfg(feature = "video")]
+                    DrawCommand::Video { .. } => videos.composite(cmd),
+                    _ => layer_textures.composite(cmd, scale),
+                },
                 &mut self.image_quads,
             );
         }
@@ -1587,6 +1613,8 @@ fn command_to_instance(cmd: &FlattenedCommand, scale: f32) -> Option<ShapeInstan
         // Image commands are handled separately via ImageQuadRenderer, and a
         // layer's composite is drawn the way an image is.
         DrawCommand::Image { .. } | DrawCommand::Layer { .. } => None,
+        #[cfg(feature = "video")]
+        DrawCommand::Video { .. } => None,
     }
 }
 

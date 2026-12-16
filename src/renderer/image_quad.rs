@@ -30,18 +30,18 @@ use crate::widgets::image::{ContentFit, ImageSource};
 /// A prepared image quad ready for rendering: the texture it samples, and
 /// where its corners are among the frame's quads.
 pub struct PreparedImageQuad {
-    /// What it samples through: its cached texture's, or a layer's.
+    /// What it samples through: its cached texture's, or a composite's.
     bind_group: Rc<BindGroup>,
     /// The cached texture, held until the frame is drawn — an image evicted
     /// while a quad still names it keeps its place on its atlas page until
-    /// then. `None` for a layer's composite, whose texture the renderer holds.
+    /// then. `None` for a composite, whose texture the renderer holds.
     _texture: Option<Rc<CachedTexture>>,
     quad: u32,
 }
 
-/// A layer's texture, as the image bucket lays it down: what to sample it
-/// through, where its texels land in the layer node's own space, and which of
-/// them to read.
+/// A texture something else drew — a layer's, or a video's — as the image
+/// bucket lays it down: what to sample it through, where its texels land in the
+/// node's own space, and which of them to read.
 pub(super) struct Composite {
     pub(super) bind_group: Rc<BindGroup>,
     pub(super) rect: Rect,
@@ -243,7 +243,7 @@ fn uv_within(
 }
 
 /// Calculate the display rect and UV coordinates based on content fit.
-fn display_rect_and_uv(
+pub(super) fn display_rect_and_uv(
     rect: &Rect,
     intrinsic_width: f32,
     intrinsic_height: f32,
@@ -463,9 +463,10 @@ impl ImageQuadRenderer {
         self.unsettled
     }
 
-    /// Bind a layer's texture for sampling by this pipeline, once per texture.
+    /// Bind a texture a [`Composite`] is to name for sampling by this pipeline,
+    /// once per texture.
     pub(super) fn bind_texture(&self, device: &Device, view: &wgpu::TextureView) -> Rc<BindGroup> {
-        self.quad.bind_texture(device, view, "Layer Bind Group")
+        self.quad.bind_texture(device, view, "Composite Bind Group")
     }
 
     /// Update screen dimensions for NDC conversion.
@@ -783,8 +784,9 @@ impl ImageQuadRenderer {
     /// in the same frame-long `Vec` addressed by range, so a `Vec` returned
     /// here would be allocated per group only to be drained into that one.
     ///
-    /// A layer's composite is in the same bucket, in paint order between the
-    /// images around it, and `composite` says what it samples.
+    /// A layer's composite, and a video's frame, are in the same bucket, in
+    /// paint order between the images around them: pictures something else has
+    /// drawn, and `composite` says what each samples.
     pub(super) fn prepare(
         &mut self,
         device: &Device,
@@ -795,23 +797,12 @@ impl ImageQuadRenderer {
         out: &mut Vec<PreparedImageQuad>,
     ) {
         out.extend(commands.iter().filter_map(|cmd| {
-            if let DrawCommand::Layer { .. } = &*cmd.command {
+            if !matches!(&*cmd.command, DrawCommand::Image { .. }) {
                 let laid = composite(cmd)?;
-                let clip = cmd.clip().map_or(QuadClip::NONE, |clip| {
-                    QuadClip::resolved(&clip, scale_factor)
-                });
-                let corners = self.compute_vertices(
-                    &laid.rect,
-                    &cmd.world_transform,
-                    laid.uv,
-                    scale_factor,
-                    clip,
-                    (cmd.opacity, NO_TINT),
-                );
                 return Some(PreparedImageQuad {
                     bind_group: laid.bind_group,
                     _texture: None,
-                    quad: self.quad.push(corners),
+                    quad: self.push_quad(cmd, &laid.rect, laid.uv, scale_factor, None),
                 });
             }
             self.prepare_single(device, queue, cmd, scale_factor)
@@ -879,26 +870,37 @@ impl ImageQuadRenderer {
             y + v_max * height,
         );
 
+        Some(PreparedImageQuad {
+            quad: self.push_quad(cmd, &display_rect, uv, scale_factor, *tint),
+            bind_group: cached.bind_group.clone(),
+            _texture: Some(cached),
+        })
+    }
+
+    /// Add the quad that draws `cmd`'s picture in `rect`, cut and faded as the
+    /// command says.
+    fn push_quad(
+        &mut self,
+        cmd: &FlattenedCommand,
+        rect: &Rect,
+        uv: (f32, f32, f32, f32),
+        scale_factor: f32,
+        tint: Option<Color>,
+    ) -> u32 {
         // An image is cut in the clip's own space, so a turned clip cuts the
         // turned shape.
         let clip = cmd.clip().map_or(QuadClip::NONE, |clip| {
             QuadClip::resolved(&clip, scale_factor)
         });
-
         let corners = self.compute_vertices(
-            &display_rect,
+            rect,
             &cmd.world_transform,
             uv,
             scale_factor,
             clip,
-            opacity_and_tint(cmd.opacity, *tint),
+            opacity_and_tint(cmd.opacity, tint),
         );
-
-        Some(PreparedImageQuad {
-            quad: self.quad.push(corners),
-            bind_group: cached.bind_group.clone(),
-            _texture: Some(cached),
-        })
+        self.quad.push(corners)
     }
 
     /// Compute vertex positions by applying world transform to local corners.

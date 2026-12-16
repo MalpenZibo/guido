@@ -4064,7 +4064,7 @@ fn a_filling_root_keeps_a_bottom_strip_at_the_bottom_while_a_shrink_is_held() {
     );
     assert_eq!(
         app.exclusive_zones_asked(bar)[before..],
-        [],
+        [0i32; 0],
         "the shrink is held"
     );
 
@@ -4454,7 +4454,7 @@ fn a_close_reopened_half_way_never_resizes_the_surface() {
     }
     assert_eq!(
         app.exclusive_zones_asked(bar)[zones..],
-        [],
+        [0i32; 0],
         "no reservation"
     );
     assert_eq!(app.sizes_asked(bar)[sizes..], [], "and no size");

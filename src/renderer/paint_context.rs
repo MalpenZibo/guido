@@ -927,6 +927,23 @@ impl<'a> PaintContext<'a> {
         }));
     }
 
+    /// Draw `frame` of the video `stream` names.
+    #[cfg(feature = "video")]
+    pub(crate) fn push_video(
+        &mut self,
+        stream: crate::video::frame::VideoStream,
+        frame: crate::video::frame::VideoFrame,
+        rect: Rect,
+        content_fit: ContentFit,
+    ) {
+        self.node.commands.push(Rc::new(DrawCommand::Video {
+            stream,
+            frame,
+            rect,
+            content_fit,
+        }));
+    }
+
     // -------------------------------------------------------------------------
     // Children
     // -------------------------------------------------------------------------

@@ -460,6 +460,18 @@ pub enum DrawCommand {
         /// draws the image's own colours.
         tint: Option<Color>,
     },
+
+    /// Draw one frame of a video, where an image would be drawn.
+    #[cfg(feature = "video")]
+    Video {
+        /// Whose textures the frame is written into.
+        stream: crate::video::frame::VideoStream,
+        frame: crate::video::frame::VideoFrame,
+        /// Bounding rectangle in local coordinates
+        rect: Rect,
+        /// How the frame fits within the rect
+        content_fit: ContentFit,
+    },
 }
 
 /// What a [`DrawCommand::BackdropBlur`] is masked to inside its `rect`.

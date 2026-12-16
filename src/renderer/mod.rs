@@ -36,6 +36,8 @@ mod textured_quad;
 mod textured_vertex;
 pub(crate) mod tree;
 mod types;
+#[cfg(feature = "video")]
+mod video_pass;
 
 pub use crate::image_decode::DecodedImage;
 pub use clip::{ClipChains, ClipRef, NO_CHAIN, ResolvedClip};
@@ -70,3 +72,5 @@ pub use text_measurer::{
 pub(crate) use text_measurer::{TextMeasurer, measure_line_height};
 pub use tree::{NodeId, OpacityMode, RenderNode};
 pub use types::{Gradient, GradientDir, Shadow, Shadows, TextEntry};
+#[cfg(all(feature = "testing", feature = "video"))]
+pub use video_pass::VideoCounts;
