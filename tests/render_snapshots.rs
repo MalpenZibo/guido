@@ -411,6 +411,10 @@ fn dump_command(cmd: &DrawCommand, depth: usize, kind: &str, out: &mut String) {
             }
             let _ = writeln!(out);
         }
+        #[cfg(feature = "video")]
+        DrawCommand::Video { rect: r, .. } => {
+            let _ = writeln!(out, "{pad}{kind} video {}", rect(r));
+        }
     }
 }
 

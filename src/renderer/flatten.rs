@@ -1680,6 +1680,8 @@ fn layer_of(command: &DrawCommand) -> RenderLayer {
     match command {
         DrawCommand::Text { .. } => RenderLayer::Text,
         DrawCommand::Image { .. } | DrawCommand::Layer { .. } => RenderLayer::Images,
+        #[cfg(feature = "video")]
+        DrawCommand::Video { .. } => RenderLayer::Images,
         DrawCommand::Path { .. } => RenderLayer::Paths,
         // Only the half the renderer draws opens a backdrop group. A blur
         // restricted to `COMPOSITOR` is published as a `wl_region` and drawn
@@ -1916,6 +1918,8 @@ fn local_bounds(cmd: &FlattenedCommand, scale: f32) -> Rect {
                 .outset(stroke.as_ref().map_or(0.0, |s| s.reach()) + 1.0)
         }
         DrawCommand::Image { rect, .. } => *rect,
+        #[cfg(feature = "video")]
+        DrawCommand::Video { rect, .. } => *rect,
         DrawCommand::BackdropBlur { rect, .. } | DrawCommand::InputRegion { rect, .. } => *rect,
         // A blur spreads the texture past what it covers, by its reach.
         DrawCommand::Layer { frame, blur, .. } => frame.outset(blur_margin(*blur, scale)),
