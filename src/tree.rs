@@ -864,6 +864,10 @@ pub struct Tree {
     /// at a time. `None` outside a dispatch, where nobody should be reading it.
     event_instant: Option<std::time::Instant>,
 
+    /// The zoom of the surface the events being dispatched happened on. See
+    /// [`Self::touch_slop`].
+    event_zoom: f32,
+
     /// Whether the press being dispatched was claimed by the focus it landed
     /// on, and so must not release it.
     ///
@@ -1014,6 +1018,7 @@ impl Tree {
             sizing: false,
             pass_dependent: false,
             event_instant: None,
+            event_zoom: 1.0,
             focus_claimed_the_press: false,
             drag_claimed_by_a_scroller: false,
             cursor_under_the_point: Prop::Unset,
@@ -1066,6 +1071,18 @@ impl Tree {
             "a dispatch",
             "frame_instant",
         )
+    }
+
+    /// Declare the zoom of the surface whose events are about to be dispatched.
+    pub(crate) fn set_event_zoom(&mut self, zoom: f32) {
+        self.event_zoom = zoom;
+    }
+
+    /// [`TOUCH_SLOP`](crate::widgets::scroll::TOUCH_SLOP) in the pixels of the
+    /// surface being dispatched to: the hand travels the same distance
+    /// whatever the surface is drawn at.
+    pub(crate) fn touch_slop(&self) -> f32 {
+        crate::widgets::scroll::TOUCH_SLOP / self.event_zoom
     }
 
     /// The moment a pass declared, or the wall clock and a word about it.
@@ -2261,6 +2278,21 @@ impl Tree {
     /// pointer event says where it is.
     pub(crate) fn forget_where_the_pointer_is(&mut self, root: WidgetId) {
         self.pointer.at.retain(|(on, _)| *on != root);
+    }
+
+    /// Put where the pointer is on the surface rooted at `root` in the pixels
+    /// of a new zoom, `factor` times as many to the screen as before: the
+    /// pointer did not move and what is under it did, so the hover is owed a
+    /// re-check.
+    pub(crate) fn rezoom_the_pointer(&mut self, root: WidgetId, factor: f32) {
+        for (on, at) in &mut self.pointer.at {
+            if *on == root {
+                *at = crate::widgets::Point::new(at.x * factor, at.y * factor);
+                if !self.pointer.stale.contains(&root) {
+                    self.pointer.stale.push(root);
+                }
+            }
+        }
     }
 
     /// Work out the hover and the cursor again where the pointer already is on

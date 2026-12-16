@@ -312,7 +312,9 @@ impl Scroll {
 /// that *raised* it settled on.
 ///
 /// Logical rather than physical, because a slop is a property of the hand: the
-/// same swipe is the same swipe on a HiDPI display.
+/// same swipe is the same swipe on a HiDPI display. And the compositor's
+/// rather than the surface's, for the same reason: `Tree::touch_slop` is this
+/// at the surface's zoom.
 ///
 /// Only a finger spends it. A mouse dragging content scrolls nothing (#429),
 /// so there is no mouse slop to be a second number here.

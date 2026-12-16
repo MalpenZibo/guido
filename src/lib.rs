@@ -563,7 +563,7 @@ fn process_surface_commands<P: Platform>(
             }
             SurfaceCommand::SetAnchor { id, anchor } => {
                 let asked = reconfigure(id, surface_manager, wayland_state, |managed, surface| {
-                    managed.config.anchor = anchor;
+                    managed.declare(|config| config.anchor = anchor);
                     surface.set_anchor(anchor);
                     // The size goes with it: which axes are the compositor's
                     // follows from the anchor, so a bar re-anchored to one edge
@@ -576,11 +576,12 @@ fn process_surface_commands<P: Platform>(
             }
             SurfaceCommand::SetSize { id, width, height } => {
                 let asked = reconfigure(id, surface_manager, wayland_state, |managed, surface| {
-                    managed.config.width = width;
-                    managed.config.height = height;
-                    // Here every value is one the caller just named, so anything
-                    // the anchor discards is worth saying.
-                    surface::warn_size_request_on_stretched_axis(id, &managed.config);
+                    managed.declare(|config| {
+                        (config.width, config.height) = (width, height);
+                        // Here every value is one the caller just named, so
+                        // anything the anchor discards is worth saying.
+                        surface::warn_size_request_on_stretched_axis(id, config);
+                    });
                     send_size(managed, surface)
                 });
                 if let Some((true, root)) = asked {
@@ -591,7 +592,7 @@ fn process_surface_commands<P: Platform>(
                 // Recorded through `reconfigure` like the rest, which publishes
                 // the reservation after the change.
                 let asked = reconfigure(id, surface_manager, wayland_state, |managed, _| {
-                    managed.config.exclusive_zone = zone;
+                    managed.declare(|config| config.exclusive_zone = zone);
                     // Like its three sisters. Declaring `Auto` on a content
                     // surface leaves the publish waiting for a measure, so
                     // without asking for a layout the measure pass never runs on
@@ -609,13 +610,13 @@ fn process_surface_commands<P: Platform>(
                 // Published by `reconfigure` with the zone, whose resolution
                 // the edge is part of.
                 reconfigure(id, surface_manager, wayland_state, |managed, _| {
-                    managed.config.exclusive_edge = edge;
+                    managed.declare(|config| config.exclusive_edge = edge);
                 });
             }
             SurfaceCommand::SetMargin { id, margin } => {
                 let asked = reconfigure(id, surface_manager, wayland_state, |managed, surface| {
-                    managed.config.margin = margin;
-                    surface.set_margin(margin);
+                    managed.declare(|config| config.margin = margin);
+                    surface.set_margin(managed.config.margin);
                     // Like its three sisters. An `Auto` reservation is the margin
                     // *plus* the extent, so moving the margin moves it — and on a
                     // content axis the publish declines to guess and waits for a
@@ -631,26 +632,42 @@ fn process_surface_commands<P: Platform>(
                     jobs::request_job(root, jobs::JobRequest::Layout);
                 }
             }
-            SurfaceCommand::SetInputRegion { id, rects } => {
-                // The base, not a separate opinion: a frame that publishes a
-                // declared region reads this, so what a handle says survives
-                // the next declaration instead of being overwritten by it.
-                let mut declaring = false;
-                if let Some(managed) = surface_manager.get_mut(id) {
-                    managed.input_base = rects.clone();
-                    declaring = managed.input_region.is_some();
+            SurfaceCommand::SetZoom { id, zoom } => {
+                // The zoom it has: an effect that ran for another reason.
+                if surface_manager.get(id).is_some_and(|s| s.zoom() == zoom) {
+                    continue;
                 }
-
-                if declaring {
-                    // The tree has already spoken, and the answer is composed
-                    // from both. Applying the base alone here would drop the
-                    // declarations for a frame, so the frame that composes them
-                    // is asked for instead.
-                    if let Some(managed) = surface_manager.get(id) {
-                        jobs::request_job(managed.widget_id, jobs::JobRequest::Paint);
+                let asked = reconfigure(id, surface_manager, wayland_state, |managed, surface| {
+                    let asked = |config: &SurfaceConfig| (config.width, config.height);
+                    let (size, margin) = (asked(&managed.config), managed.config.margin);
+                    managed.declare(|config| config.zoom = zoom);
+                    // Only what moved, which on a popup and a lock cover, where
+                    // neither is ours to ask for, is nothing.
+                    if managed.config.margin != margin {
+                        surface.set_margin(managed.config.margin);
                     }
-                } else {
-                    with_surface(wayland_state, id, |s| s.set_input_region(rects.as_deref()));
+                    if asked(&managed.config) != size {
+                        send_size(managed, surface);
+                    }
+                    // Measured at the zoom it is leaving.
+                    managed.content_size = None;
+                    if managed.config.input_region.is_some() {
+                        send_input_base(managed, surface);
+                    }
+                    managed.widget_id
+                });
+                // A layout whatever the axes are: the surface's size stays and
+                // what it is laid out at does not.
+                if let Some(root) = asked {
+                    jobs::request_job(root, jobs::JobRequest::Layout);
+                }
+            }
+            SurfaceCommand::SetInputRegion { id, rects } => {
+                if let Some(managed) = surface_manager.get_mut(id)
+                    && let Some(mut surface) = wayland_state.surface(id)
+                {
+                    managed.declare(|config| config.input_region = rects);
+                    send_input_base(managed, &mut surface);
                 }
             }
             SurfaceCommand::CreatePopup {
@@ -660,21 +677,28 @@ fn process_surface_commands<P: Platform>(
                 widget_fn,
             } => {
                 log::info!("Creating popup {:?} anchored to {:?}", id, parent);
-                if let Some(root) = surface_manager.get(parent).map(|p| p.widget_id) {
-                    config.resolve_anchor(tree, root);
+                let mut zoom = 1.0;
+                if let Some(parent) = surface_manager.get(parent) {
+                    zoom = parent.zoom();
+                    config.resolve_anchor(tree, parent.widget_id, parent.previous_zoom / zoom);
                 }
 
                 // Build the widget tree FIRST: a popup sizes to its content
                 // on a content axis, so the content must exist to be measured
                 // before the xdg_positioner is created.
+                // Its size is the popup config's, which the platform keeps.
                 let surface_config = SurfaceConfig::new()
-                    .width(config.width.initial())
-                    .height(config.height.initial())
-                    .background_color(config.background_color);
+                    .width(0)
+                    .height(0)
+                    .background_color(config.background_color)
+                    .zoom(zoom);
+                // From here on it is what the compositor is asked.
+                config.at_zoom(zoom);
                 let managed = ManagedSurface::build(id, surface_config, widget_fn, tree);
 
                 let (pin_w, pin_h) = config.pins();
-                let size = measure_natural_size(tree, managed.widget_id, pin_w, pin_h, parent);
+                let size =
+                    measure_natural_size(tree, managed.widget_id, pin_w, pin_h, parent, zoom);
 
                 // A new grab must nest under the current grab holder:
                 // xdg-shell forbids a grabbing popup whose parent chain
@@ -717,6 +741,9 @@ fn process_surface_commands<P: Platform>(
 /// first and then the height for it, as GTK, Qt and CSS's shrink-to-fit
 /// measure a window sized to its content.
 ///
+/// The pins, the cap and the answer are the compositor's pixels, which is what
+/// the size is asked in; the tree is measured in its own, under `zoom`.
+///
 /// Runs as a measure: animation TARGETS, not in-flight values, so the result
 /// is animation-invariant.
 fn measure_natural_size(
@@ -725,17 +752,24 @@ fn measure_natural_size(
     fixed_w: Option<u32>,
     fixed_h: Option<u32>,
     surface: SurfaceId,
+    zoom: f32,
 ) -> (u32, u32) {
     let pins = (fixed_w, fixed_h);
     let (cap_w, cap_h) = output_cap(surface);
-    let (w, h) = measure_within(tree, root, pins, (f32::INFINITY, f32::INFINITY));
+    let (w, h) = measure_within(tree, root, pins, (f32::INFINITY, f32::INFINITY), zoom);
     let past = |v: u32, pin: Option<u32>, cap: f32| pin.is_none() && v as f32 > cap;
     let (past_w, past_h) = (past(w, fixed_w, cap_w), past(h, fixed_h, cap_h));
     let (w, h) = if past_w || past_h {
         let at = |past: bool, cap: f32| if past { cap } else { f32::INFINITY };
         // The targets the first measure set are the ones the cap replaces.
         tree.measure_again();
-        measure_within(tree, root, pins, (at(past_w, cap_w), at(past_h, cap_h)))
+        measure_within(
+            tree,
+            root,
+            pins,
+            (at(past_w, cap_w), at(past_h, cap_h)),
+            zoom,
+        )
     } else {
         (w, h)
     };
@@ -771,18 +805,19 @@ fn measure_within(
     root: WidgetId,
     (fixed_w, fixed_h): (Option<u32>, Option<u32>),
     (max_w, max_h): (f32, f32),
+    zoom: f32,
 ) -> (u32, u32) {
-    let axis = |fixed: Option<u32>, max: f32| match fixed {
-        Some(v) => (v as f32, v as f32),
-        None => (0.0, max),
+    let axis = |fixed: Option<u32>, max: f32| {
+        let max = surface::layout_length(fixed.map_or(max, |v| v as f32), zoom);
+        (if fixed.is_some() { max } else { 0.0 }, max)
     };
     let (min_w, max_w) = axis(fixed_w, max_w);
     let (min_h, max_h) = axis(fixed_h, max_h);
     let measured = tree
         .measure_widget(root, Constraints::new(min_w, min_h, max_w, max_h))
         .unwrap_or(layout::Size::new(100.0, 100.0));
-    let w = fixed_w.unwrap_or_else(|| (measured.width.ceil() as u32).max(1));
-    let h = fixed_h.unwrap_or_else(|| (measured.height.ceil() as u32).max(1));
+    let w = fixed_w.unwrap_or_else(|| surface::pixels_holding(measured.width, zoom).max(1));
+    let h = fixed_h.unwrap_or_else(|| surface::pixels_holding(measured.height, zoom).max(1));
     (w, h)
 }
 
@@ -987,6 +1022,10 @@ fn run_jobs(
 /// Copying it frees the borrow on `wayland_state`, which the phases below
 /// need mutably — and nothing the compositor sends can change it before this
 /// frame ends anyway.
+///
+/// All of it is the compositor's, whatever the surface's zoom: its size, its
+/// scale, and the events' positions until [`open_frame`] puts them in the
+/// surface's own pixels.
 struct Frame {
     /// What arrived for this surface, each with when it happened.
     events: Vec<(std::time::Instant, widgets::Event)>,
@@ -1798,7 +1837,13 @@ struct Geometry {
 fn open_frame<P: Platform>(ctx: &mut FrameContext<P>) -> Option<Frame> {
     // The host answers for the compositor; the GPU readiness is ours, and a
     // surface still building its swapchain has nowhere to draw.
-    let frame = ctx.wayland_state.surface(ctx.id)?.open_frame()?;
+    let mut frame = ctx.wayland_state.surface(ctx.id)?.open_frame()?;
+    let zoom = ctx.surface.previous_zoom;
+    if zoom != 1.0 {
+        for (_, event) in &mut frame.events {
+            event.put_in_zoom(zoom);
+        }
+    }
     ctx.surface.is_gpu_ready().then_some(frame)
 }
 
@@ -1824,10 +1869,11 @@ fn resolve_geometry(id: SurfaceId, surface: &mut ManagedSurface, frame: &Frame) 
     let logical = (buffer.width as u32, buffer.height as u32);
     let (physical_width, physical_height) = surface::buffer_size(logical, frame.scale_factor);
 
+    let scale = frame.scale_factor * surface.zoom();
     let wgpu_surface = surface.wgpu_surface.as_mut().unwrap();
     let needs_resize =
         wgpu_surface.width() != physical_width || wgpu_surface.height() != physical_height;
-    let scale_changed = frame.scale_factor != surface.previous_scale_factor;
+    let scale_changed = scale != surface.scale;
 
     if needs_resize {
         log::info!(
@@ -1844,10 +1890,10 @@ fn resolve_geometry(id: SurfaceId, surface: &mut ManagedSurface, frame: &Frame) 
         log::info!(
             "Surface {:?} scale factor changed: {} -> {}",
             id,
-            surface.previous_scale_factor,
-            frame.scale_factor
+            surface.scale,
+            scale
         );
-        surface.previous_scale_factor = frame.scale_factor;
+        surface.scale = scale;
     }
 
     // Driven by the logical size and not by the resize: 2560x32 at 1.5 and
@@ -1895,7 +1941,8 @@ fn layout_pass<P: Platform>(
     let tree = &mut *ctx.tree;
     let mut drawn = None;
 
-    let constraints = Constraints::new(0.0, 0.0, frame.width as f32, frame.height as f32);
+    let constraints = Constraints::loose(surface.layout_size((frame.width, frame.height)));
+    let zoom = surface.zoom();
     // From the root under the surface's size, then from each dirty boundary
     // under its own. The first is a skip unless the size moved or the root is
     // dirty — and the size is the logical one, which can move while the buffer
@@ -1919,7 +1966,7 @@ fn layout_pass<P: Platform>(
     {
         // A shrink waits for the content to settle, as a content-sized layer
         // surface's does.
-        let measured = measure_natural_size(tree, surface.widget_id, pins.0, pins.1, id);
+        let measured = measure_natural_size(tree, surface.widget_id, pins.0, pins.1, id, zoom);
         let natural = hold_content_size(surface, tree, measured, pins, frame);
         tree.layout_widget(surface.widget_id, constraints);
         with_surface(wayland_state, id, |s| {
@@ -1942,7 +1989,7 @@ fn layout_pass<P: Platform>(
         // growth resizes once and the animation plays inside; a shrink
         // waits for it to settle.
         let pins = surface::measure_pins(&surface.config, (frame.width, frame.height));
-        let measured = measure_natural_size(tree, surface.widget_id, pins.0, pins.1, id);
+        let measured = measure_natural_size(tree, surface.widget_id, pins.0, pins.1, id, zoom);
         let (nw, nh) = hold_content_size(surface, tree, measured, pins, frame);
         // Compared as they will be *asked for*, not as they were measured. On an
         // axis the compositor owns both sides are zero, so a `content()` width
@@ -1988,10 +2035,10 @@ fn layout_pass<P: Platform>(
                     .filter(|&size| size != (frame.width, frame.height));
             }
         }
-        let (width, height) = drawn.unwrap_or((frame.width, frame.height));
+        let size = drawn.unwrap_or((frame.width, frame.height));
         tree.layout_widget(
             surface.widget_id,
-            Constraints::new(0.0, 0.0, width as f32, height as f32),
+            Constraints::loose(surface.layout_size(size)),
         );
     }
 
@@ -2040,17 +2087,19 @@ fn layout_pass<P: Platform>(
 fn content_floor(
     surface: &ManagedSurface,
     tree: &mut Tree,
-    (width, height): (u32, u32),
+    size: (u32, u32),
 ) -> Option<widgets::Rect> {
     let root = surface.widget_id;
     if !tree.depended_on_the_pass(root, tree::LayoutPass::Layout) {
         return None;
     }
-    let constraints = Constraints::new(0.0, 0.0, width as f32, height as f32);
+    let constraints = Constraints::loose(surface.layout_size(size));
     tree.measure_widget(root, constraints);
     // The root paints into the surface's own node rather than a cached one, so
     // the last frame's node is what says whether it draws.
-    let going = tree.drawn_extent(root, surface.root_node.draws_pixels());
+    let going = tree
+        .drawn_extent(root, surface.root_node.draws_pixels())
+        .map(|going| going.scaled(surface.zoom()));
     tree.layout_widget(root, constraints);
     [going, surface.content_buffer]
         .into_iter()
@@ -2067,8 +2116,8 @@ fn fitted_content_buffer(surface: &ManagedSurface, frame: &Frame) -> Option<widg
     let drawn = surface
         .flatten_scratch
         .frame(&surface.flattened_commands, &surface.command_layers)
-        .drawn_extent(frame.scale_factor)
-        .map(|drawn| drawn.offset(buffer.x, buffer.y));
+        .drawn_extent(surface.scale)
+        .map(|drawn| drawn.scaled(surface.zoom()).offset(buffer.x, buffer.y));
     let whole = widgets::Rect::new(0.0, 0.0, frame.width as f32, frame.height as f32);
     let surface_box = region::RegionRect {
         x: 0,
@@ -2118,9 +2167,9 @@ fn hold_content_size(
 /// Send the size the surface is currently asking for, and report whether the
 /// content-measure pass has to run before that answer is right.
 ///
-/// Shared by the two commands that can change it — a resize, and a re-anchoring
-/// that changes which axes are ours — so the anchor and the size cannot end up
-/// describing different surfaces.
+/// Shared by the commands that can change it — a resize, a zoom, and a
+/// re-anchoring that changes which axes are ours — so the anchor and the size
+/// cannot end up describing different surfaces.
 ///
 /// An axis crossing from the compositor's side to ours has to be given a number:
 /// layer-shell makes zero on an axis not anchored to opposite edges a protocol
@@ -2145,6 +2194,23 @@ fn send_size<S: Surface>(managed: &mut ManagedSurface, surface: &mut S) -> (bool
     // This request supersedes what the content measure last asked for (#896).
     managed.content_size = None;
     (needs_measure, managed.widget_id)
+}
+
+/// Send where input reaches the surface before any container has spoken, which
+/// its config has just changed.
+///
+/// The base, not a separate opinion: a frame that publishes a declared region
+/// reads the config too, so what a handle says survives the next declaration
+/// instead of being overwritten by it.
+fn send_input_base<S: Surface>(managed: &ManagedSurface, surface: &mut S) {
+    if managed.input_region.is_some() {
+        // The tree has already spoken, and the answer is composed from both.
+        // Applying the base alone here would drop the declarations for a
+        // frame, so the frame that composes them is asked for instead.
+        jobs::request_job(managed.widget_id, jobs::JobRequest::Paint);
+    } else {
+        surface.set_input_region(managed.config.input_region.as_deref());
+    }
 }
 
 /// Apply a change to a surface, then re-publish what follows from it.
@@ -2185,12 +2251,7 @@ fn reconfigure<P: Platform, R>(
 /// buffer.
 fn buffer_damage(rect: widgets::Rect, scale: f32, buffer: (i32, i32)) -> (i32, i32, i32, i32) {
     let reach = renderer::ANTIALIASING_REACH;
-    let drawn = widgets::Rect::new(
-        rect.x * scale - reach,
-        rect.y * scale - reach,
-        rect.width * scale + reach * 2.0,
-        rect.height * scale + reach * 2.0,
-    );
+    let drawn = rect.scaled(scale).outset(reach);
     let buffer = widgets::Rect::new(0.0, 0.0, buffer.0 as f32, buffer.1 as f32);
     drawn
         .intersection(&buffer)
@@ -2271,13 +2332,13 @@ fn paint_and_present<P: Platform>(
         geometry = resolve_geometry(id, surface, frame);
         geometry.scale_changed |= scale_changed;
         tree.set_full_damage(surface.widget_id);
-        carried = flatten(surface, frame);
+        carried = flatten(surface);
     }
     renderer.set_screen_size(
         geometry.physical_width as f32,
         geometry.physical_height as f32,
     );
-    renderer.set_scale_factor(frame.scale_factor);
+    renderer.set_scale_factor(surface.scale);
 
     // The compositor blur region is read off the frame that was just built, so
     // it cannot disagree with what is on screen — see `blur`. Set before
@@ -2314,18 +2375,18 @@ fn paint_and_present<P: Platform>(
     // frame that must be published while carrying nothing is the frame that
     // stops declaring, which owes the compositor its base back.
     if carried.input_region || surface.input_region.is_some() {
-        let mut request = region::InputRegionRequest {
+        let request = region::InputRegionRequest {
             base: region::base_rects(
-                surface.input_base.as_deref(),
+                surface.config.input_region.as_deref(),
                 frame.width as f32,
                 frame.height as f32,
             ),
             ops: region::input_ops_from_commands(
                 &surface.flattened_commands,
                 surface.flatten_scratch.clip_chains(),
+                &surface.drawn_to_surface(),
             ),
         };
-        on_surface(surface, request.ops.iter_mut().map(|op| &mut op.rect));
         if surface.input_region.as_ref() != Some(&request)
             && let Some(mut handle) = wayland_state.surface(id)
         {
@@ -2366,14 +2427,14 @@ fn paint_and_present<P: Platform>(
     }
 
     let damage = tree.take_damage(surface.widget_id);
-    let (dx, dy) = buffer_origin(surface);
+    let (dx, dy) = surface.buffer_origin();
     let (buffer_width, buffer_height) = (
         geometry.physical_width as i32,
         geometry.physical_height as i32,
     );
     let (x, y, width, height) = match damage {
         DamageRegion::Partial(rect) => buffer_damage(
-            rect.offset(-dx as f32, -dy as f32),
+            rect.scaled(surface.zoom()).offset(-dx as f32, -dy as f32),
             frame.scale_factor,
             (buffer_width, buffer_height),
         ),
@@ -2431,39 +2492,11 @@ fn paint_and_present<P: Platform>(
 
 /// The compositor blur the last frame asked for, in surface coordinates.
 fn blur_regions(surface: &ManagedSurface) -> Vec<region::RegionRect> {
-    let mut rects = blur::regions_from_commands(
+    blur::regions_from_commands(
         &surface.flattened_commands,
         surface.flatten_scratch.clip_chains(),
-    );
-    on_surface(surface, rects.iter_mut());
-    rects
-}
-
-/// Where the surface's buffer starts in it, in whole logical pixels: the
-/// corner a buffer covering only the content is placed at, and nothing for
-/// one that is the whole surface.
-fn buffer_origin(surface: &ManagedSurface) -> (i32, i32) {
-    surface
-        .content_buffer
-        .map_or((0, 0), |buffer| (buffer.x as i32, buffer.y as i32))
-}
-
-/// Regions read off the frame, which is drawn in the buffer's coordinates,
-/// moved into the surface's: the input and blur regions are the surface's
-/// whatever its buffer covers, so they reach past what it draws — a backdrop
-/// that takes a click anywhere, over pixels nothing was drawn into.
-fn on_surface<'a>(
-    surface: &ManagedSurface,
-    rects: impl Iterator<Item = &'a mut region::RegionRect>,
-) {
-    let (dx, dy) = buffer_origin(surface);
-    if (dx, dy) == (0, 0) {
-        return;
-    }
-    for rect in rects {
-        rect.x += dx;
-        rect.y += dy;
-    }
+        &surface.drawn_to_surface(),
+    )
 }
 
 /// Paint the surface into its retained root node and flatten it into the
@@ -2476,28 +2509,27 @@ fn paint_and_flatten(
     // Clear and reuse the root node (preserves capacity)
     surface.root_node.clear();
     surface.root_node.bounds =
-        widgets::Rect::new(0.0, 0.0, frame.width as f32, frame.height as f32);
+        widgets::Rect::from_size(surface.layout_size((frame.width, frame.height)));
 
     time_phase!(render_stats::Phase::Paint, {
-        tree.paint_widget(
-            surface.widget_id,
-            &mut surface.root_node,
-            frame.scale_factor,
-        );
+        tree.paint_widget(surface.widget_id, &mut surface.root_node, surface.scale);
     });
 
-    flatten(surface, frame)
+    flatten(surface)
 }
 
 /// Flatten the surface's painted root node into its buffers, into the part of
 /// the surface its buffer covers.
-fn flatten(surface: &mut ManagedSurface, frame: &Frame) -> renderer::RegionsCarried {
+fn flatten(surface: &mut ManagedSurface) -> renderer::RegionsCarried {
+    let buffer = surface
+        .content_buffer
+        .map(|buffer| buffer.scaled(1.0 / surface.zoom()));
     let carried;
     time_phase!(render_stats::Phase::Flatten, {
         carried = renderer::flatten_root_for(
             &surface.root_node,
-            frame.scale_factor,
-            surface.content_buffer,
+            surface.scale,
+            buffer,
             &mut surface.flattened_commands,
             &mut surface.command_layers,
             &mut surface.flatten_scratch,
@@ -2629,7 +2661,7 @@ fn close_requested<P: Platform>(platform: &P, id: SurfaceId) -> bool {
 
 /// Ask one surface for something, if it is still there.
 ///
-/// Nine call sites want exactly this, and none has anything to say about a
+/// Several call sites want exactly this, and none has anything to say about a
 /// surface that vanished between the frame opening and the request being made —
 /// so the lookup is here rather than spelled out at each of them.
 fn with_surface<P: Platform>(platform: &mut P, id: SurfaceId, f: impl FnOnce(&mut P::Surface<'_>)) {
@@ -2652,10 +2684,15 @@ fn render_surface<P: Platform>(
 
     let root = ctx.surface.widget_id;
     let (id, platform) = (ctx.id, &*ctx.wayland_state);
+    // The zoom `open_frame` put the events in.
+    ctx.tree.set_event_zoom(ctx.surface.previous_zoom);
     dispatch_events(&frame.events, root, ctx.tree, active_roots, move || {
         close_requested(platform, id)
     });
 
+    // The events above were read at the zoom the tree they met is laid out at.
+    let rezoomed = ctx.surface.previous_zoom / ctx.surface.zoom();
+    ctx.surface.previous_zoom = ctx.surface.zoom();
     let mut geometry = resolve_geometry(ctx.id, ctx.surface, &frame);
 
     // This returns BEFORE draining jobs, and that is the whole point:
@@ -2706,9 +2743,12 @@ fn render_surface<P: Platform>(
     }
     // A resize moves the surface itself — one anchored at its bottom grows
     // upwards, in this same frame since #901 — and a point inside it may no
-    // longer be the pointer's.
+    // longer be the pointer's. A zoom on its own moves nothing but what is
+    // under the pointer.
     if resized || geometry.needs_resize {
         ctx.tree.forget_where_the_pointer_is(root);
+    } else if rezoomed != 1.0 {
+        ctx.tree.rezoom_the_pointer(root, rezoomed);
     }
     paint_and_present(ctx, &frame, geometry);
     // The frame is over, and so is its instant. Leaving it set would let a

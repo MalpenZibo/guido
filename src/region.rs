@@ -9,6 +9,7 @@
 
 use crate::renderer::{ClipChains, CornerRadii, DrawCommand, FlattenedCommand};
 use crate::shape::{Outline, PlacedShape, Spans};
+use crate::transform::Transform;
 use smallvec::SmallVec;
 
 use crate::widgets::Rect;
@@ -40,11 +41,16 @@ impl RegionRect {
     /// fractional bound rounded inward leaves a dead line along an edge
     /// somebody drew. It is the rule the surface's own declared rectangles
     /// have always taken to the compositor.
+    ///
+    /// An edge is read to the 64th of a pixel first. One carried through a zoom
+    /// comes out a millionth past the whole pixel it is on, and outward would
+    /// give it the next one — a different one each frame, for a buffer whose
+    /// content is read back through the buffer before it.
     pub(crate) fn covering(r: Rect) -> Option<Self> {
-        let x = r.x.floor() as i32;
-        let y = r.y.floor() as i32;
-        let width = (r.x + r.width).ceil() as i32 - x;
-        let height = (r.y + r.height).ceil() as i32 - y;
+        let x = to_a_64th(r.x).floor() as i32;
+        let y = to_a_64th(r.y).floor() as i32;
+        let width = to_a_64th(r.x + r.width).ceil() as i32 - x;
+        let height = to_a_64th(r.y + r.height).ceil() as i32 - y;
         (width > 0 && height > 0).then_some(Self {
             x,
             y,
@@ -79,6 +85,12 @@ impl RegionRect {
             height: bottom - y,
         }
     }
+}
+
+/// A length to the 64th of a pixel, which is as fine as a layout is and coarse
+/// enough to be the same however `f32` arrived at it.
+pub(crate) fn to_a_64th(length: f32) -> f32 {
+    (length * 64.0).round() / 64.0
 }
 
 /// How many logical pixels make a whole number of physical ones at `scale`,
@@ -336,9 +348,13 @@ pub(crate) struct InputRegionRequest {
 ///
 /// Not sorted, unlike a blur region: these compose, and the order they compose
 /// in is the order they were painted in.
+///
+/// `to_surface` carries what was drawn to the compositor's pixels, as
+/// `ManagedSurface::drawn_to_surface` has it.
 pub(crate) fn input_ops_from_commands(
     commands: &[FlattenedCommand],
     chains: &ClipChains,
+    to_surface: &Transform,
 ) -> Vec<InputRegionOp> {
     let mut out = Vec::new();
     for cmd in commands {
@@ -352,7 +368,7 @@ pub(crate) fn input_ops_from_commands(
             continue;
         };
         out.extend(
-            shape_of(cmd, chains, *rect, *corner_radii, *curvature)
+            shape_of(cmd, chains, *rect, *corner_radii, *curvature, to_surface)
                 .into_iter()
                 .map(|rect| InputRegionOp {
                     takes: *takes,
@@ -382,17 +398,27 @@ pub(crate) fn shape_of(
     rect: Rect,
     corner_radii: CornerRadii,
     curvature: f32,
+    to_surface: &Transform,
 ) -> Vec<RegionRect> {
+    let placement = to_surface.then(&cmd.world_transform);
     placed_shape_to_rects(
-        PlacedShape::placed(rect, corner_radii, curvature, cmd.world_transform),
-        &clips_of(cmd, chains),
+        PlacedShape::placed(rect, corner_radii, curvature, placement),
+        &clips_of(cmd, chains, to_surface),
     )
 }
 
-/// Every clip `cmd` is cut by, as shapes: the first and each down its chain.
-pub(crate) fn clips_of(cmd: &FlattenedCommand, chains: &ClipChains) -> SmallVec<[PlacedShape; 2]> {
+/// Every clip `cmd` is cut by, as shapes: the first and each down its chain,
+/// carried by `to_surface`.
+pub(crate) fn clips_of(
+    cmd: &FlattenedCommand,
+    chains: &ClipChains,
+    to_surface: &Transform,
+) -> SmallVec<[PlacedShape; 2]> {
     match cmd.clip() {
-        Some(clip) => chains.shapes(&clip).copied().collect(),
+        Some(clip) => chains
+            .shapes(&clip)
+            .map(|shape| shape.mapped(to_surface))
+            .collect(),
         None => SmallVec::new(),
     }
 }
@@ -419,6 +445,21 @@ pub(crate) fn base_rects(declared: Option<&[Rect]>, width: f32, height: f32) -> 
 mod tests {
     use super::*;
     use crate::transform::Transform;
+
+    /// A length carried through a zoom lands a hair past the whole pixel, and
+    /// the pixel after it is not covered for that.
+    #[test]
+    fn float_noise_does_not_cover_another_pixel() {
+        let edge = 50.0f32 * 1.2;
+        assert!(edge > 60.0);
+        let covered = RegionRect::covering(Rect::new(edge, -edge, edge, edge)).unwrap();
+        assert_eq!(
+            (covered.x, covered.y, covered.width, covered.height),
+            (60, -60, 60, 60)
+        );
+        let covered = RegionRect::covering(Rect::new(0.0, 0.0, 60.1, 1.0)).unwrap();
+        assert_eq!(covered.width, 61, "what is really past it is");
+    }
 
     #[test]
     fn a_step_of_logical_pixels_is_whole_physical_ones() {
@@ -1850,7 +1891,14 @@ mod tests {
             opacity: 1.0,
             clip: Some(tree.reference(inner)),
         };
-        let rects = shape_of(&cmd, tree.chains(), rect, round(0.0), 1.0);
+        let rects = shape_of(
+            &cmd,
+            tree.chains(),
+            rect,
+            round(0.0),
+            1.0,
+            &Transform::IDENTITY,
+        );
 
         assert!(covers(&rects, 50, 50), "the middle, inside both");
         assert!(

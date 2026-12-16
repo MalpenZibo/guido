@@ -42,6 +42,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::app_state::with_app_state;
+use crate::layout::Size;
 use crate::outputs::OutputId;
 use crate::platform::{Anchor, KeyboardInteractivity, Layer};
 use crate::reactive::GlobalSignal;
@@ -117,6 +118,9 @@ pub struct SurfaceConfig {
     pub input_region: Option<Vec<Rect>>,
     /// How much of the surface its buffer covers (see [`BufferExtent`]).
     pub buffer: BufferExtent,
+    /// How many of the compositor's pixels one of this surface's is (see
+    /// [`SurfaceConfig::zoom`]).
+    pub zoom: f32,
 }
 
 /// Margins from the anchored screen edges, in logical pixels.
@@ -153,6 +157,16 @@ impl Margin {
             right: value,
             bottom: value,
             left: value,
+        }
+    }
+
+    /// The same margin, every edge multiplied by `zoom`.
+    fn at_zoom(self, zoom: f32) -> Self {
+        Self {
+            top: zoomed_offset(self.top, zoom),
+            right: zoomed_offset(self.right, zoom),
+            bottom: zoomed_offset(self.bottom, zoom),
+            left: zoomed_offset(self.left, zoom),
         }
     }
 
@@ -377,6 +391,8 @@ pub(crate) struct InitialDeclaration {
     pub believed: (u32, u32),
     /// The screen space to reserve, resolved against `believed`.
     pub reservation: Reservation,
+    /// The margins from the anchored edges.
+    pub margin: Margin,
     /// The input region to apply, or `None` where the surface declared none
     /// and takes input everywhere. Here rather than read from the config at
     /// each platform, so "applied at birth only when one was declared" is one
@@ -384,7 +400,11 @@ pub(crate) struct InitialDeclaration {
     pub input_region: Option<Vec<Rect>>,
 }
 
+/// Takes the config as the application wrote it, zoom and all, where everything
+/// else here that reads one takes it [in the compositor's
+/// pixels](SurfaceConfig::in_compositor_pixels).
 pub(crate) fn initial_declaration(config: &SurfaceConfig) -> InitialDeclaration {
+    let config = &config.in_compositor_pixels();
     let (ask_w, ask_h, _) = resize_request(config, None);
     let believed = (
         requested_extent(config.width, None),
@@ -394,6 +414,7 @@ pub(crate) fn initial_declaration(config: &SurfaceConfig) -> InitialDeclaration 
         asked: (ask_w, ask_h),
         believed,
         reservation: reservation(config, believed.0, believed.1),
+        margin: config.margin,
         input_region: config.input_region.clone(),
     }
 }
@@ -551,6 +572,14 @@ impl FramePacing {
 }
 
 impl SurfaceExtent {
+    /// The same extent, a fixed one multiplied by `zoom`.
+    fn at_zoom(self, zoom: f32) -> Self {
+        match self {
+            SurfaceExtent::Fixed(v) => SurfaceExtent::Fixed(zoomed(v, zoom)),
+            SurfaceExtent::Content => SurfaceExtent::Content,
+        }
+    }
+
     /// The initial protocol size (`Content` starts at 1px until the first
     /// measure lands).
     pub(crate) fn initial(self) -> u32 {
@@ -842,6 +871,7 @@ impl Default for SurfaceConfig {
             output: None,
             input_region: None,
             buffer: BufferExtent::Surface,
+            zoom: 1.0,
         }
     }
 }
@@ -930,6 +960,55 @@ impl SurfaceConfig {
         self
     }
 
+    /// Draw the surface larger or smaller than it says it is: every length in
+    /// it is multiplied by `zoom`, on top of the scale of the monitor.
+    ///
+    /// ```no_run
+    /// # use guido::prelude::*;
+    /// SurfaceConfig::new().height(32).exclusive_zone(32).zoom(1.5);
+    /// ```
+    ///
+    /// The whole surface is in its own pixels: the widgets, and this config —
+    /// the size, the margin, the exclusive zone and the input region. The bar
+    /// above is 48 of the monitor's logical pixels high and reserves 48. An
+    /// axis the compositor sizes is laid out in what fits: 1280 at a zoom of
+    /// two thirds is 1920. [`outputs()`](crate::outputs::outputs) stays in the
+    /// monitor's pixels, and a popup takes the zoom its parent has when it is
+    /// made.
+    ///
+    /// It is the scale the surface is drawn at, as a monitor's is, so a text is
+    /// as sharp and a frame costs what it would without one. To animate a size
+    /// use [`Container::scale`](crate::widgets::Container::scale): a change of
+    /// zoom lays the surface out and shapes its texts again.
+    ///
+    /// A zoom that is not a positive number is ignored, with a warning.
+    /// [`SurfaceHandle::set_zoom`] changes it at runtime.
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        if let Some(zoom) = checked_zoom(zoom) {
+            self.zoom = zoom;
+        }
+        self
+    }
+
+    /// This config with its lengths in the compositor's pixels, which is what
+    /// the compositor is asked in, and so at a zoom of 1: converted twice, it is
+    /// the same.
+    pub(crate) fn in_compositor_pixels(&self) -> Self {
+        let zoom = self.zoom;
+        let mut asked = self.clone();
+        asked.zoom = 1.0;
+        asked.width = self.width.at_zoom(zoom);
+        asked.height = self.height.at_zoom(zoom);
+        asked.margin = self.margin.at_zoom(zoom);
+        if let ExclusiveZone::Fixed(zone) = self.exclusive_zone {
+            asked.exclusive_zone = ExclusiveZone::Fixed(zoomed(zone, zoom));
+        }
+        for rect in asked.input_region.iter_mut().flatten() {
+            *rect = rect.scaled(zoom);
+        }
+        asked
+    }
+
     /// Set the keyboard interactivity mode.
     ///
     /// - `KeyboardInteractivity::None`: Surface never receives keyboard focus.
@@ -976,6 +1055,54 @@ impl SurfaceConfig {
         self.input_region = Some(Vec::new());
         self
     }
+}
+
+/// A length of the application's, in the compositor's pixels at `zoom`.
+///
+/// One that is there stays there: a zero is layer-shell's "you decide", which a
+/// small length at a small zoom does not mean.
+fn zoomed(length: u32, zoom: f32) -> u32 {
+    let asked = (length as f32 * zoom).round() as u32;
+    asked.max(length.min(1))
+}
+
+/// A length that may be negative, or nothing, in the same.
+fn zoomed_offset(offset: i32, zoom: f32) -> i32 {
+    (offset as f32 * zoom).round() as i32
+}
+
+/// What a surface the compositor makes `size` is laid out at, under `zoom`.
+///
+/// To the 64th of a pixel, as browsers lay out: 20 over a zoom of two thirds is
+/// 29.999998 in `f32`, and a text 30 wide would wrap in it.
+pub(crate) fn layout_size((width, height): (u32, u32), zoom: f32) -> Size {
+    Size::new(
+        layout_length(width as f32, zoom),
+        layout_length(height as f32, zoom),
+    )
+}
+
+/// One length of [`layout_size`]'s, or a measure's maximum.
+pub(crate) fn layout_length(length: f32, zoom: f32) -> f32 {
+    crate::region::to_a_64th(length / zoom)
+}
+
+/// The fewest of the compositor's pixels that hold `length` of a layout's
+/// under `zoom`: what they are laid out at is no shorter.
+pub(crate) fn pixels_holding(length: f32, zoom: f32) -> u32 {
+    let least = (length * zoom).floor() as u32;
+    (least..least.saturating_add(2))
+        .find(|&pixels| layout_length(pixels as f32, zoom) >= length)
+        .unwrap_or_else(|| least.saturating_add(2))
+}
+
+/// `zoom` where a surface can be drawn at it, which takes a positive number.
+fn checked_zoom(zoom: f32) -> Option<f32> {
+    let usable = zoom.is_finite() && zoom > 0.0;
+    if !usable {
+        log::warn!("A surface cannot be drawn at a zoom of {zoom}; ignoring it");
+    }
+    usable.then_some(zoom)
 }
 
 /// Which point of the anchor rectangle a popup attaches to.
@@ -1095,6 +1222,16 @@ impl PopupConfig {
         self
     }
 
+    /// Put this config's lengths, which are the parent's, in the compositor's
+    /// pixels under the parent's `zoom`.
+    pub(crate) fn at_zoom(&mut self, zoom: f32) {
+        self.width = self.width.at_zoom(zoom);
+        self.height = self.height.at_zoom(zoom);
+        self.anchor_rect = self.anchor_rect.scaled(zoom);
+        let (x, y) = self.offset;
+        self.offset = (zoomed_offset(x, zoom), zoomed_offset(y, zoom));
+    }
+
     /// The axes a measure holds, and `None` for those it measures.
     pub(crate) fn pins(&self) -> (Option<u32>, Option<u32>) {
         (self.width.fixed(), self.height.fixed())
@@ -1129,10 +1266,15 @@ impl PopupConfig {
 
     /// Put where [`anchor_widget`](Self::anchor_widget) is drawn on the
     /// surface rooted at `parent` in [`anchor_rect`](Self::anchor_rect).
+    ///
+    /// `rezoomed` is the zoom the parent is laid out at over the one it is
+    /// about to have: the widget is drawn at the first, and what is in this
+    /// config is in pixels of the second.
     pub(crate) fn resolve_anchor(
         &mut self,
         tree: &crate::tree::Tree,
         parent: crate::tree::WidgetId,
+        rezoomed: f32,
     ) {
         let Some(widget) = self.anchor_widget.and_then(|anchor| anchor.widget()) else {
             return;
@@ -1146,7 +1288,7 @@ impl PopupConfig {
             tree.get_surface_relative_bounds(widget)
         });
         if let Some(drawn) = drawn {
-            self.anchor_rect = drawn;
+            self.anchor_rect = drawn.scaled(rezoomed);
         }
     }
 
@@ -1310,6 +1452,17 @@ impl SurfaceHandle {
         });
     }
 
+    /// Set the zoom of this surface, as [`SurfaceConfig::zoom`] does: it is
+    /// laid out again and drawn at it on the next frame, and what the config
+    /// asked for — size, margin, exclusive zone, input region — is asked for
+    /// again at the new one. A popup already open keeps the zoom it has; zoomed
+    /// through its own handle, it keeps the box its fixed lengths gave it.
+    pub fn set_zoom(&self, zoom: f32) {
+        if let Some(zoom) = checked_zoom(zoom) {
+            push_surface_command(SurfaceCommand::SetZoom { id: self.id, zoom });
+        }
+    }
+
     /// Set the input region for this surface.
     ///
     /// `None` restores the default (the whole surface accepts input).
@@ -1355,6 +1508,8 @@ pub(crate) enum SurfaceCommand {
     SetExclusiveEdge { id: SurfaceId, edge: Option<Edge> },
     /// Set the margin for a surface.
     SetMargin { id: SurfaceId, margin: Margin },
+    /// Set the zoom of a surface.
+    SetZoom { id: SurfaceId, zoom: f32 },
     /// Set the input region for a surface.
     SetInputRegion {
         id: SurfaceId,
@@ -1615,6 +1770,49 @@ mod tests {
             .height(content())
             .anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
         assert_eq!(measure_pins(&stretched, confirmed), (Some(300), None));
+    }
+
+    /// Under any zoom a content axis asks for pixels that hold its content, and
+    /// for none it does not need: one too few wraps a line, one too many is a
+    /// gap a pixel wide.
+    #[test]
+    fn the_pixels_asked_for_hold_the_content_and_no_more() {
+        for zoom in [0.3, 2.0 / 3.0, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0] {
+            for quarter in 1..4000 {
+                let length = quarter as f32 * 0.25;
+                let pixels = pixels_holding(length, zoom);
+                let laid_out = |pixels: u32| layout_length(pixels as f32, zoom);
+                assert!(laid_out(pixels) >= length, "{length} at {zoom}");
+                assert!(laid_out(pixels - 1) < length, "{length} at {zoom}");
+            }
+        }
+        assert_eq!(pixels_holding(30.2, 1.0), 31, "rounded up as ever");
+    }
+
+    /// A popup's config is in its parent's pixels, its offset with the rest.
+    #[test]
+    fn a_popups_lengths_follow_its_parents_zoom() {
+        let mut config = PopupConfig::new()
+            .width(100)
+            .anchor_rect(Rect::new(1.0, 2.0, 3.0, 4.0))
+            .offset(-4, 6);
+        config.at_zoom(1.5);
+        assert_eq!(config.pins(), (Some(150), None));
+        assert_eq!(config.anchor_rect, Rect::new(1.5, 3.0, 4.5, 6.0));
+        assert_eq!(config.offset, (-6, 9));
+    }
+
+    /// Zero is layer-shell's "you decide", so a length only shrinks to it when
+    /// it was one.
+    #[test]
+    fn a_small_length_at_a_small_zoom_is_still_one() {
+        let asked = SurfaceConfig::new()
+            .width(0)
+            .height(1)
+            .zoom(0.25)
+            .in_compositor_pixels();
+        assert_eq!(asked.width, SurfaceExtent::Fixed(0));
+        assert_eq!(asked.height, SurfaceExtent::Fixed(1));
     }
 
     /// While the content is in flight a content axis asks for no less than it

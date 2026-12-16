@@ -131,12 +131,12 @@ the tree it is in.
 and the renderer scales it to the surface. A widget that builds a raster of
 its own — a chart drawn into a buffer, a generated texture — wants one source
 pixel per device pixel, and `ctx.scale_factor()` says how many those are: the
-scale of the frame being painted, fractional where the compositor says so, 1
-until it has said anything. Read it while painting and nothing else is needed:
-a scale change repaints the whole surface, and each surface answers with its
-own. Round rather than truncate, as the surface's own buffer does, and keep
-the raster between paints if building it is not cheap — the sample below
-rebuilds it every time for brevity.
+scale of the frame being painted, the surface's zoom included, fractional
+where the compositor says so, 1 until it has said anything. Read it while
+painting and nothing else is needed: a scale change repaints the whole surface,
+and each surface answers with its own. Round rather than truncate, as the
+surface's own buffer does, and keep the raster between paints if building it is
+not cheap — the sample below rebuilds it every time for brevity.
 
 ```rust
 # extern crate guido;

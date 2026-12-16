@@ -127,6 +127,24 @@ fn backdrop_passes_and_transformed_text_are_counted_under_their_own_pipelines() 
     assert_eq!(stats.backdrop_passes, 3 + 1);
 }
 
+/// A surface drawn at a zoom draws its text as any other: on the glyph atlas,
+/// where one scaled by a transform has a texture of its own (#1011).
+#[test]
+fn a_text_on_a_zoomed_surface_is_no_text_quad() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let surface = app.surface(SurfaceConfig::new().width(120).height(20).zoom(1.5), || {
+        container().width(fill()).child(text("zoomed"))
+    });
+    app.configure(surface, 180, 30, 1.0);
+    render_stats::reset_stats();
+    app.step();
+    assert_eq!(app.root_size(surface).0, 120.0, "it is zoomed");
+    let calls = render_stats::get_stats().draw_calls;
+    assert_eq!((calls.text, calls.text_quads), (1, 0));
+}
+
 /// Every text a frame turns or frosts is drawn into its texture in the
 /// frame's one encoder, so the frame submits once however many there are
 /// (#1004): wgpu keeps every encoder it has made and never frees one.

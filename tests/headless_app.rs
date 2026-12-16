@@ -7404,3 +7404,554 @@ fn a_popup_anchored_to_a_widget_opens_where_it_is_drawn() {
     );
     assert_eq!(app.popup_anchor_rect(unattached.id()), Some(given));
 }
+
+/// The surface the zoom tests share: 1280x720 from the compositor, at two
+/// thirds, so 1920x1080 to what is in it.
+fn zoomed_screen(content: impl FnOnce() -> Container + 'static) -> Option<(Headless, SurfaceId)> {
+    let mut app = Headless::new_or_skip()?;
+    let surface = app.surface(
+        SurfaceConfig::new()
+            .anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT)
+            .zoom(2.0 / 3.0),
+        content,
+    );
+    app.configure(surface, 1280, 720, 1.0);
+    app.step();
+    Some((app, surface))
+}
+
+fn filled() -> Container {
+    container().width(fill()).height(fill())
+}
+
+/// A zoom is a scale of the surface's own (#1011): the layout has more room,
+/// and the buffer and the size it stands for stay the compositor's.
+#[test]
+fn a_zoomed_surface_lays_out_in_its_own_pixels_and_keeps_its_buffer() {
+    let Some((mut app, surface)) = zoomed_screen(filled) else {
+        return;
+    };
+    assert_eq!(app.root_size(surface), (1920.0, 1080.0));
+    assert_eq!(app.physical_size(surface), (1280, 720));
+    assert_eq!(app.viewport_destinations(surface), [(1280, 720)]);
+
+    surface_handle(surface).set_zoom(2.0);
+    app.step();
+    assert_eq!(app.root_size(surface), (640.0, 360.0), "in the next frame");
+    assert_eq!(app.physical_size(surface), (1280, 720));
+
+    // The monitor's own scale is the buffer's, and multiplies with the zoom.
+    app.send_scale(surface, 1.5);
+    app.step();
+    assert_eq!(app.root_size(surface), (640.0, 360.0));
+    assert_eq!(app.physical_size(surface), (1920, 1080));
+    assert_eq!(app.viewport_destinations(surface), [(1280, 720)]);
+}
+
+/// What is drawn fills the buffer, corner to corner: the frame is drawn at the
+/// zoom it was laid out at.
+#[test]
+fn a_zoomed_surface_is_drawn_at_its_zoom() {
+    let Some((mut app, surface)) = zoomed_screen(|| {
+        filled().child(
+            container()
+                .translate((960.0, 540.0))
+                .width(960.0)
+                .height(540.0)
+                .background(Color::rgb(1.0, 0.0, 0.0)),
+        )
+    }) else {
+        return;
+    };
+    let red = |app: &Headless, x, y| app.read_pixel(surface, x, y)[0] > 200;
+    assert!(red(&app, 642, 362), "the child's first corner");
+    assert!(red(&app, 1278, 718), "and its last");
+    assert!(!red(&app, 637, 357));
+
+    surface_handle(surface).set_zoom(1.0);
+    app.step();
+    assert!(
+        red(&app, 962, 542),
+        "drawn again where the new zoom puts it"
+    );
+    assert!(!red(&app, 700, 400));
+}
+
+/// The pointer arrives where the compositor says it is and is heard where the
+/// widget is, and a scroll moves the content as far as the fingers.
+#[test]
+fn a_pointer_on_a_zoomed_surface_is_where_the_widget_is() {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let clicks = create_signal(0u32);
+    let scrolled = heard.clone();
+    let Some((mut app, surface)) = zoomed_screen(move || {
+        filled().child(
+            container()
+                .translate((950.0, 530.0))
+                .width(20.0)
+                .height(20.0)
+                .on_click(move || clicks.update(|c| *c += 1))
+                .on_scroll(move |dx, dy, _| scrolled.borrow_mut().push((dx, dy))),
+        )
+    }) else {
+        return;
+    };
+    app.click(surface, 640.0, 360.0);
+    app.step();
+    assert_eq!(clicks.get_untracked(), 1, "(640, 360) is (960, 540)");
+    app.click(surface, 960.0, 540.0);
+    app.step();
+    assert_eq!(clicks.get_untracked(), 1);
+
+    // One that comes with a new zoom was made over the frame before it.
+    surface_handle(surface).set_zoom(1.0);
+    app.click(surface, 640.0, 360.0);
+    app.step();
+    assert_eq!(clicks.get_untracked(), 2);
+    app.click(surface, 960.0, 540.0);
+    app.step();
+    assert_eq!(clicks.get_untracked(), 3, "and the next over its own");
+    surface_handle(surface).set_zoom(2.0 / 3.0);
+    app.step();
+
+    let sources = [
+        ScrollSource::Finger,
+        ScrollSource::Continuous,
+        ScrollSource::Wheel,
+    ];
+    for source in sources {
+        let scroll = Event::scroll(640.0, 360.0, 20.0, 10.0, source);
+        app.event_at(surface, scroll, Instant::now());
+        app.step();
+    }
+    // Ten pixels of the screen are fifteen here. A notch is a step, as a key
+    // is, and a handler counts it by dividing by its size.
+    let heard: Vec<_> = heard
+        .borrow()
+        .iter()
+        .map(|(x, y)| (x.round(), y.round()))
+        .collect();
+    assert_eq!(heard, [(30.0, 15.0), (30.0, 15.0), (20.0, 10.0)]);
+}
+
+/// The config is in the surface's own pixels, so a bar 32 high at a zoom of 2
+/// asks for 64 and reserves 64, margins with it, at birth and at each change.
+#[test]
+fn a_zoomed_bar_asks_for_its_size_at_the_zoom() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let bar = app.surface(
+        SurfaceConfig::new()
+            .height(32)
+            .anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT)
+            .margin([0, 0, 4, 0])
+            .exclusive_zone(ExclusiveZone::Auto)
+            .zoom(2.0),
+        filled,
+    );
+    assert_eq!(app.sizes_asked(bar), [(0, 64)]);
+    assert_eq!(app.exclusive_zones_asked(bar), [72]);
+    app.configure(bar, 1280, 64, 1.0);
+    app.step();
+    assert_eq!(app.root_size(bar), (640.0, 32.0));
+
+    let handle = surface_handle(bar);
+    handle.set_size(400, 40);
+    app.step();
+    assert_eq!(app.sizes_asked(bar).last(), Some(&(0, 80)));
+    assert_eq!(app.exclusive_zones_asked(bar).last(), Some(&88));
+
+    handle.set_zoom(1.5);
+    app.step();
+    assert_eq!(app.sizes_asked(bar).last(), Some(&(0, 60)));
+    assert_eq!(app.exclusive_zones_asked(bar).last(), Some(&66));
+    assert_eq!(
+        app.margins_asked(bar).last(),
+        Some(&Margin::from([0, 0, 6, 0]))
+    );
+    assert_eq!(app.root_size(bar).1, 40.0, "still as high as it was told");
+
+    handle.set_exclusive_zone(20);
+    app.step();
+    assert_eq!(app.exclusive_zones_asked(bar).last(), Some(&30));
+}
+
+/// A content-sized surface is as large as its content at the zoom: what it
+/// asks for holds it, and no pixel more, at a zoom no binary fraction is.
+#[test]
+fn a_zoomed_surface_sized_to_its_content_holds_it_exactly() {
+    for (zoom, asked) in [(2.0 / 3.0, (80, 20)), (1.5, (180, 45)), (1.1, (132, 33))] {
+        let Some(mut app) = Headless::new_or_skip() else {
+            return;
+        };
+        let toast = app.surface(
+            SurfaceConfig::new()
+                .width(content())
+                .height(content())
+                .anchor(Anchor::TOP | Anchor::LEFT)
+                .zoom(zoom),
+            || container().width(120.0).height(30.0),
+        );
+        app.configure(toast, 1, 1, 1.0);
+        app.step();
+        assert_eq!(app.sizes_asked(toast).last(), Some(&asked), "at {zoom}");
+        let (width, height) = app.root_size(toast);
+        assert!(
+            width >= 120.0 && height >= 30.0,
+            "cut to {width}x{height} at {zoom}"
+        );
+    }
+}
+
+/// A popup is in its parent's pixels: the rectangle it hangs from, the offset
+/// and its size, and what is in it is laid out at the parent's zoom.
+#[test]
+fn a_popup_takes_its_parents_zoom() {
+    let Some((mut app, parent)) = zoomed_screen(filled) else {
+        return;
+    };
+    surface_handle(parent).set_zoom(2.0);
+    app.step();
+    let height = create_signal(30.0f32);
+    let popup = spawn_popup(
+        parent,
+        PopupConfig::new()
+            .width(100)
+            .anchor_rect(Rect::new(10.0, 20.0, 30.0, 40.0)),
+        move || container().width(100.0).height(move || height.get()),
+    )
+    .id();
+    app.step();
+    assert_eq!(
+        app.popup_anchor_rect(popup),
+        Some(Rect::new(20.0, 40.0, 60.0, 80.0))
+    );
+    assert_eq!(app.physical_size(popup), (200, 60));
+    assert_eq!(app.root_size(popup), (100.0, 30.0));
+
+    height.set(45.0);
+    app.step();
+    assert_eq!(app.popup_sizes_asked(popup), [(200, 90)]);
+}
+
+/// A lock cover has no config of its own, and is zoomed through its handle.
+/// Neither it nor a popup is asked for anything a layer surface is: both have
+/// the size they are given, and only what is in them changes.
+#[test]
+fn a_lock_cover_and_a_popup_are_zoomed_through_their_handles() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let output = app.connect_output("eDP-1");
+    lock_session(|_: OutputInfo| {
+        expect_context::<SurfaceHandle>().set_zoom(2.0);
+        filled()
+    });
+    app.step();
+    app.grant_lock();
+    app.step();
+    let cover = cover_of(&app, output);
+    app.configure(cover, 1280, 720, 1.0);
+    app.step();
+    assert_eq!(app.root_size(cover), (640.0, 360.0));
+    assert_eq!(app.sizes_asked(cover), []);
+    assert_eq!(app.margins_asked(cover), []);
+
+    let popup = spawn_popup(cover, PopupConfig::new().width(100).height(50), filled).id();
+    app.step();
+    assert_eq!(app.root_size(popup), (100.0, 50.0));
+    surface_handle(popup).set_zoom(1.0);
+    app.step();
+    assert_eq!(app.root_size(popup), (200.0, 100.0), "in the same box");
+    assert_eq!(app.sizes_asked(popup), []);
+}
+
+/// The regions are the compositor's, whatever the zoom: where input reaches and
+/// what is blurred.
+#[test]
+fn a_zoomed_surface_publishes_its_regions_in_the_compositors_pixels() {
+    let Some((app, surface)) = zoomed_screen(|| {
+        filled().takes_input(false).child(
+            container()
+                .translate((300.0, 150.0))
+                .width(600.0)
+                .height(300.0)
+                .takes_input(true)
+                .backdrop_blur(BackdropBlur::new(8.0).sources(BackdropSources::COMPOSITOR)),
+        )
+    }) else {
+        return;
+    };
+    assert_eq!(
+        app.blur_regions_asked(surface).last().unwrap()[..],
+        [Rect::new(200.0, 100.0, 400.0, 200.0)]
+    );
+    assert!(app.input_reaches(surface, 201.0, 101.0));
+    assert!(app.input_reaches(surface, 599.0, 299.0));
+    assert!(!app.input_reaches(surface, 601.0, 101.0));
+}
+
+/// What a frame says it changed is the buffer's pixels, which the zoom is part
+/// of.
+#[test]
+fn a_zoomed_surface_reports_its_damage_where_it_drew() {
+    let shade = create_signal(0.2f32);
+    let Some((mut app, surface)) = zoomed_screen(move || {
+        filled().padding([150.0, 300.0]).child(
+            container()
+                .width(600.0)
+                .height(300.0)
+                .background(move || Color::rgb(shade.get(), 0.0, 0.0)),
+        )
+    }) else {
+        return;
+    };
+    shade.set(0.8);
+    app.step();
+    let &(x, y, width, height) = app.damage_reported(surface).last().unwrap();
+    // The antialiased fringe past the edge is the only leeway.
+    assert!(
+        (198..=200).contains(&x) && (98..=100).contains(&y),
+        "({x}, {y})"
+    );
+    assert!(
+        (400..=404).contains(&width) && (200..=204).contains(&height),
+        "{width}x{height}"
+    );
+}
+
+/// The input region a config declares is in the surface's pixels too, and a
+/// zoom asks for it again.
+#[test]
+fn a_zoomed_surfaces_declared_input_region_follows_the_zoom() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let surface = app.surface(
+        SurfaceConfig::new()
+            .width(200)
+            .height(100)
+            .input_region([Rect::new(10.0, 10.0, 20.0, 20.0)])
+            .zoom(2.0),
+        filled,
+    );
+    app.configure(surface, 400, 200, 1.0);
+    app.step();
+    let region = |app: &Headless| app.input_regions_asked(surface).last().cloned().flatten();
+    assert_eq!(region(&app), Some(vec![Rect::new(20.0, 20.0, 40.0, 40.0)]));
+
+    let handle = surface_handle(surface);
+    handle.set_zoom(3.0);
+    app.step();
+    assert_eq!(region(&app), Some(vec![Rect::new(30.0, 30.0, 60.0, 60.0)]));
+
+    handle.set_input_region(Some(vec![Rect::new(0.0, 0.0, 5.0, 5.0)]));
+    app.step();
+    assert_eq!(region(&app), Some(vec![Rect::new(0.0, 0.0, 15.0, 15.0)]));
+}
+
+/// A buffer that covers only the content covers it at the zoom, and is put
+/// where the compositor counts.
+#[test]
+fn a_zoomed_surfaces_content_buffer_covers_what_it_draws() {
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let surface = app.surface(
+        SurfaceConfig::new()
+            .anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT)
+            .background_color(Color::TRANSPARENT)
+            .buffer(BufferExtent::Content)
+            .zoom(2.0 / 3.0),
+        || {
+            filled().child(
+                container()
+                    .translate((300.0, 150.0))
+                    .width(600.0)
+                    .height(300.0)
+                    .background(Color::rgb(1.0, 0.0, 0.0)),
+            )
+        },
+    );
+    app.configure(surface, 1280, 720, 1.0);
+    app.step();
+    app.step();
+    assert_eq!(app.buffer_origins(surface).last(), Some(&(200, 100)));
+    assert_eq!(app.physical_size(surface), (400, 200));
+    assert!(app.read_pixel(surface, 1, 1)[0] > 200);
+    assert!(app.read_pixel(surface, 398, 198)[0] > 200);
+}
+
+/// And it keeps the buffer it has while its content stays where it is, at zooms
+/// whose products land a hair past the pixel: read back through the buffer, a
+/// box that came out a pixel larger would be another one on every frame.
+#[test]
+fn a_zoomed_surfaces_content_buffer_settles() {
+    for (zoom, at, size) in [
+        (0.9, 30.0, 100.0),
+        (0.9, 60.0, 200.0),
+        (0.9, 90.0, 300.0),
+        (1.75, 60.0, 20.0),
+        (1.75, 120.0, 100.0),
+    ] {
+        let Some(mut app) = Headless::new_or_skip() else {
+            return;
+        };
+        let shade = create_signal(0.0f32);
+        let surface = app.surface(
+            SurfaceConfig::new()
+                .anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT)
+                .background_color(Color::TRANSPARENT)
+                .buffer(BufferExtent::Content)
+                .zoom(zoom),
+            move || {
+                filled().child(
+                    container()
+                        .translate((at, at))
+                        .width(size)
+                        .height(size)
+                        .background(move || Color::rgb(shade.get(), 0.5, 0.5)),
+                )
+            },
+        );
+        app.configure(surface, 1280, 720, 1.0);
+        app.step();
+        let origin = (at * zoom).round() as i32;
+        let side = (size * zoom).round() as u32;
+        for step in 1..6 {
+            shade.set(step as f32 / 8.0);
+            app.step();
+            assert_eq!(app.physical_size(surface), (side, side), "{at} at {zoom}");
+        }
+        assert_eq!(app.buffer_origins(surface).last(), Some(&(origin, origin)));
+        assert!(app.buffer_origins(surface).len() <= 2, "{at} at {zoom}");
+    }
+}
+
+/// A zoom moves what is under a pointer that stayed still, so the hover is
+/// worked out again there, as it is for a list that scrolls (#842).
+#[test]
+fn a_zoom_hovers_what_it_puts_under_the_pointer() {
+    let hovered = [create_signal(false), create_signal(false)];
+    let Some(mut app) = Headless::new_or_skip() else {
+        return;
+    };
+    let surface = app.surface(
+        SurfaceConfig::new().anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT),
+        move || {
+            filled()
+                .layout(Flex::row())
+                .children(hovered.map(|hovered| {
+                    container()
+                        .width(100.0)
+                        .height(100.0)
+                        .on_hover(move |on| hovered.set(on))
+                }))
+        },
+    );
+    app.configure(surface, 1280, 720, 1.0);
+    app.step();
+    app.event_at(surface, Event::mouse_move(150.0, 50.0), Instant::now());
+    app.step();
+    assert_eq!(hovered.map(|h| h.get_untracked()), [false, true]);
+
+    surface_handle(surface).set_zoom(2.0);
+    app.step();
+    assert_eq!(hovered.map(|h| h.get_untracked()), [true, false]);
+    surface_handle(surface).set_zoom(1.0);
+    app.step();
+    assert_eq!(
+        hovered.map(|h| h.get_untracked()),
+        [false, true],
+        "and back"
+    );
+}
+
+/// A popup spawned with a new zoom hangs from its widget where that is drawn,
+/// which is still at the zoom before.
+#[test]
+fn a_popup_spawned_with_a_zoom_is_anchored_where_its_widget_is_drawn() {
+    let widget = create_untracked_widget_ref();
+    let Some((mut app, parent)) = zoomed_screen(move || {
+        filled()
+            .padding([150.0, 300.0])
+            .child(container().width(60.0).height(30.0).widget_ref(widget))
+    }) else {
+        return;
+    };
+    surface_handle(parent).set_zoom(1.0);
+    let config = PopupConfig::new()
+        .width(10)
+        .height(10)
+        .anchor_widget(widget);
+    let popup = spawn_popup(parent, config, filled).id();
+    app.step();
+    let anchor = app.popup_anchor_rect(popup).unwrap();
+    for (is, expected) in [
+        (anchor.x, 200.0),
+        (anchor.y, 100.0),
+        (anchor.width, 40.0),
+        (anchor.height, 20.0),
+    ] {
+        assert!((is - expected).abs() < 1e-3, "{anchor:?}");
+    }
+}
+
+/// The slop is a property of the hand, so it is the same distance on the glass
+/// whatever the surface is drawn at: 20px of the compositor's cross it at a
+/// zoom of 2, where they are 10 of the surface's, and 10 do not at a half,
+/// where they are 20.
+#[test]
+fn a_finger_scrolls_after_the_same_travel_at_any_zoom() {
+    for (zoom, travel, activated) in [
+        (2.0, 20.0, 0),
+        (2.0, 10.0, 1),
+        (0.5, 10.0, 1),
+        (0.5, 20.0, 0),
+    ] {
+        let Some(mut app) = Headless::new_or_skip() else {
+            return;
+        };
+        let clicks = create_signal(0u32);
+        let (surface, mut at) = scroller(&mut app, move || scroll_over_a_button(clicks, 4000.0));
+        surface_handle(surface).set_zoom(zoom);
+        app.step_at(at);
+
+        app.event_at(surface, Event::finger_down(50.0, 100.0), at);
+        at += Duration::from_millis(8);
+        app.event_at(surface, Event::finger_move(50.0, 100.0 - travel), at);
+        let lift = Event::mouse_up(50.0, 100.0 - travel, MouseButton::Left);
+        app.event_at(surface, lift, at);
+        app.step_at(at);
+        assert_eq!(clicks.get(), activated, "{travel}px at a zoom of {zoom}");
+    }
+}
+
+/// A zoom no surface can be drawn at changes nothing.
+#[test]
+fn a_zoom_that_is_not_a_positive_number_is_ignored() {
+    let Some((mut app, surface)) = zoomed_screen(filled) else {
+        return;
+    };
+    for zoom in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        surface_handle(surface).set_zoom(zoom);
+        app.step();
+        assert_eq!(app.root_size(surface), (1920.0, 1080.0), "{zoom}");
+    }
+}
+
+/// The zoom a surface already has asks for nothing and draws nothing.
+#[test]
+fn setting_the_zoom_a_surface_has_costs_no_frame() {
+    let Some((mut app, surface)) = zoomed_screen(filled) else {
+        return;
+    };
+    let frames = app.frames_presented(surface);
+    surface_handle(surface).set_zoom(2.0 / 3.0);
+    app.step();
+    assert_eq!(app.frames_presented(surface), frames);
+    surface_handle(surface).set_zoom(1.0);
+    app.step();
+    assert_eq!(app.frames_presented(surface), frames + 1);
+}
