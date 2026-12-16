@@ -199,7 +199,7 @@ Three things to know before reaching for it:
   under an opaque fill and an opaque letter over frost.
 - **A transform carries it along.** The coverage is cut in the text's own
   space and read back through the transform, so a rotated or scaled text keeps
-  a frost registered with its letters — which is what an `animate_transform` on
+  a frost registered with its letters, its radius scaled as they are — which is what an `animate_transform` on
   a frosted label needs, and what it used to lose for the length of the
   animation. A transformed text is rasterized finer for it, so a very large one
   can reach the coverage size ceiling and lose the frost with a warning in the

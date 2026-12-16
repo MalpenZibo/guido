@@ -56,7 +56,8 @@ impl Default for BackdropSources {
 /// A backdrop blur request.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackdropBlur {
-    /// Blur radius in logical pixels, for the surface's own content.
+    /// Blur radius in logical pixels, for the surface's own content. In the
+    /// widget's own units: a scaled panel is frosted in proportion.
     pub radius: f32,
     pub sources: BackdropSources,
 }

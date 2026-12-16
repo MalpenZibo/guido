@@ -894,6 +894,8 @@ on. To switch off a compositor-only one, empty its sources instead.
 The **surface** side is guido's own: the frame is drawn into an
 offscreen target, each region is downsampled, blurred with a separable
 gaussian and composited back masked to the container's rounded shape.
+The radius is in the container's own units, so a panel under `.scale(0.5)`
+has half the frost as it has half the size.
 Frames with no backdrop blur skip all of it and draw straight to the
 swapchain. A text can ask for the same thing with the shape of its
 glyphs as the mask — see [Frosted glass](../building-ui/text.md#frosted-glass)
