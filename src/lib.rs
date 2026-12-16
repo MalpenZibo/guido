@@ -80,6 +80,8 @@ mod surface_manager;
 pub mod testing;
 pub mod transform;
 pub mod tree;
+#[cfg(feature = "video")]
+pub mod video;
 pub mod widget_ref;
 pub mod widgets;
 
