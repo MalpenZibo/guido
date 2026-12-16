@@ -7898,6 +7898,36 @@ fn a_popup_spawned_with_a_zoom_is_anchored_where_its_widget_is_drawn() {
     }
 }
 
+/// The slop is a property of the hand, so it is the same distance on the glass
+/// whatever the surface is drawn at: 20px of the compositor's cross it at a
+/// zoom of 2, where they are 10 of the surface's, and 10 do not at a half,
+/// where they are 20.
+#[test]
+fn a_finger_scrolls_after_the_same_travel_at_any_zoom() {
+    for (zoom, travel, activated) in [
+        (2.0, 20.0, 0),
+        (2.0, 10.0, 1),
+        (0.5, 10.0, 1),
+        (0.5, 20.0, 0),
+    ] {
+        let Some(mut app) = Headless::new_or_skip() else {
+            return;
+        };
+        let clicks = create_signal(0u32);
+        let (surface, mut at) = scroller(&mut app, move || scroll_over_a_button(clicks, 4000.0));
+        surface_handle(surface).set_zoom(zoom);
+        app.step_at(at);
+
+        app.event_at(surface, Event::finger_down(50.0, 100.0), at);
+        at += Duration::from_millis(8);
+        app.event_at(surface, Event::finger_move(50.0, 100.0 - travel), at);
+        let lift = Event::mouse_up(50.0, 100.0 - travel, MouseButton::Left);
+        app.event_at(surface, lift, at);
+        app.step_at(at);
+        assert_eq!(clicks.get(), activated, "{travel}px at a zoom of {zoom}");
+    }
+}
+
 /// A zoom no surface can be drawn at changes nothing.
 #[test]
 fn a_zoom_that_is_not_a_positive_number_is_ignored() {

@@ -2684,6 +2684,8 @@ fn render_surface<P: Platform>(
 
     let root = ctx.surface.widget_id;
     let (id, platform) = (ctx.id, &*ctx.wayland_state);
+    // The zoom `open_frame` put the events in.
+    ctx.tree.set_event_zoom(ctx.surface.previous_zoom);
     dispatch_events(&frame.events, root, ctx.tree, active_roots, move || {
         close_requested(platform, id)
     });

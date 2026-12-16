@@ -10,7 +10,7 @@ use crate::renderer::PaintContext;
 use crate::tree::{LayoutCtx, Tree, WidgetId};
 use crate::widgets::Scroll;
 use crate::widgets::scroll::{
-    ContentDrag, SCROLL_PIXELS_PER_LINE, ScrollAxis, ScrollbarAxis, ScrollbarVisibility, TOUCH_SLOP,
+    ContentDrag, SCROLL_PIXELS_PER_LINE, ScrollAxis, ScrollbarAxis, ScrollbarVisibility,
 };
 use crate::widgets::widget::{
     Event, EventResponse, Key, Modifiers, MouseButton, Point, PointerKind, Rect, ScrollSource,
@@ -1031,7 +1031,8 @@ impl Container {
                     ..was
                 };
                 let travel = drag.travel(axis);
-                let crossed_here = !was.scrolling && travel >= TOUCH_SLOP;
+                let slop = tree.touch_slop();
+                let crossed_here = !was.scrolling && travel >= slop;
                 drag.scrolling |= crossed_here;
                 if !drag.scrolling {
                     self.scroll_mut().scroll_state.content_drag = Some(drag);
@@ -1054,7 +1055,7 @@ impl Container {
                 let (dx, dy) = if crossed_here {
                     self.take_the_press_back(tree, id);
                     self.scroll_mut().scroll_state.begin_gesture();
-                    let beyond = (travel - TOUCH_SLOP) / travel;
+                    let beyond = (travel - slop) / travel;
                     let (ox, oy) =
                         axis.along(drag.last.x - was.origin.x, drag.last.y - was.origin.y);
                     (ox * beyond, oy * beyond)
